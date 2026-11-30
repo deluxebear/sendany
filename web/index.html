@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#FF5D3A" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="SendAny" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>SendAny · 局域网 P2P 直传</title>
+  </head>
+  <body>
+    <p class="visually-hidden">屏幕阅读器通知区域</p>
+    <div id="sr-live-region" class="visually-hidden" aria-live="assertive"></div>
+
+    <div class="app-shell" id="app-shell" data-mobile-view="lobby">
+      <header class="topbar">
+        <div class="brand-group">
+          <a href="/" class="brand-mark">
+            <img src="/icon.svg" alt="" class="brand-logo" width="32" height="32" />
+            <span>SendAny</span>
+          </a>
+          <button type="button" class="self-rename-btn" id="btn-rename-self" title="修改我的设备名称">
+            <span class="self-online-dot" id="self-online-dot" data-status="connecting" aria-hidden="true"></span>
+            <span class="self-rename-text" id="self-name-label">连接中...</span>
+            <span aria-hidden="true">✎</span>
+          </button>
+        </div>
+
+        <div class="mode-switch" role="tablist" aria-label="发现模式">
+          <button type="button" role="tab" class="mode-tab" id="tab-lobby" aria-selected="true">局域网大厅</button>
+          <button type="button" role="tab" class="mode-tab" id="tab-room" aria-selected="false">私密房间</button>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" class="room-pill-btn" id="btn-qr-share">扫码加入</button>
+          <button type="button" class="btn btn-soft" id="btn-install-app" hidden>安装应用</button>
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-help" aria-label="证书与传输说明">?</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="lobby-panel" id="lobby-panel" aria-label="在线终端发现"></section>
+        <section class="session-panel" id="session-panel" aria-label="点对点文件与文本会话"></section>
+      </main>
+    </div>
+
+    <!-- Incoming file transfer approval dialog -->
+    <dialog id="incoming-dialog" closedby="none" aria-labelledby="incoming-dialog-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="incoming-dialog-title">收到文件传输请求</h1>
+        </div>
+        <p class="dialog-desc" id="incoming-dialog-desc"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-danger-soft" id="incoming-reject-btn">拒绝</button>
+          <button type="button" class="btn btn-primary" id="incoming-accept-btn" autofocus>同意并保存</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Private room dialog -->
+    <dialog id="room-dialog" closedby="any" aria-labelledby="room-dialog-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="room-dialog-title">私密房间与扫码加入</h1>
+          <button type="button" class="btn btn-ghost btn-icon" id="room-dialog-close" aria-label="关闭">×</button>
+        </div>
+        <div class="qr-box" id="room-qr-box"></div>
+        <p class="dialog-desc" id="room-qr-url" style="text-align:center;word-break:break-all;"></p>
+        <form class="room-form" id="room-join-form">
+          <label for="room-code-input" class="panel-subtitle">输入 6 位房间码（仅同房间设备互见）</label>
+          <div style="display:flex;gap:0.5rem;">
+            <input
+              id="room-code-input"
+              class="input-field tabular"
+              maxlength="6"
+              minlength="4"
+              placeholder="例如 839204"
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">进入房间</button>
+          </div>
+        </form>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-soft" id="room-create-btn">生成新房间码</button>
+          <button type="button" class="btn btn-ghost" id="room-back-lobby-btn">回到局域网大厅</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Rename device dialog -->
+    <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-dialog-title">
+      <div class="dialog-body">
+        <h1 class="dialog-title" id="rename-dialog-title">修改本机显示名称</h1>
+        <form id="rename-form" class="room-form">
+          <label for="rename-input" class="visually-hidden">设备名称</label>
+          <input id="rename-input" class="input-field" maxlength="32" required autofocus />
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" id="rename-random-btn">随机换一个</button>
+            <button type="button" class="btn btn-soft" id="rename-cancel-btn">取消</button>
+            <button type="submit" class="btn btn-primary">保存名称</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Optional password unlock dialog -->
+    <dialog id="auth-dialog" closedby="none" aria-labelledby="auth-dialog-title">
+      <div class="dialog-body">
+        <h1 class="dialog-title" id="auth-dialog-title">输入局域网访问口令</h1>
+        <p class="dialog-desc">服务端启用了访问口令保护，验证后即可连接点对点会话。</p>
+        <form id="auth-form" class="room-form">
+          <label for="auth-password-input" class="visually-hidden">访问口令</label>
+          <input id="auth-password-input" type="password" class="input-field" autocomplete="current-password" required autofocus />
+          <p class="panel-subtitle" id="auth-error-msg" style="color:var(--rose);" hidden></p>
+          <div class="dialog-actions">
+            <button type="submit" class="btn btn-primary">解锁进入</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Help & CA certificate dialog -->
+    <dialog id="help-dialog" closedby="any" aria-labelledby="help-dialog-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="help-dialog-title">HTTPS 证书与安装指南</h1>
+          <button type="button" class="btn btn-ghost btn-icon" id="help-dialog-close" aria-label="关闭">×</button>
+        </div>
+        <p class="dialog-desc">
+          所有文件与文本均通过 WebRTC DataChannel 在两台终端之间加密直传，绝不经过服务器中转。
+        </p>
+        <div style="display:flex;flex-direction:column;gap:0.65rem;" id="help-ca-section">
+          <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-primary">下载本地根证书 (ca.crt)</a>
+          <p class="panel-subtitle">
+            在手机或电脑系统信任一次本地根证书后，即可消除浏览器安全警告、启用大文件流式直写入磁盘，并支持一键安装为桌面/主屏幕应用。
+          </p>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-soft" id="help-ok-btn">知道了</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- iOS Safari Add to Home Screen guide -->
+    <dialog id="ios-install-dialog" closedby="any" aria-labelledby="ios-install-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="ios-install-title">在 iPhone / iPad 安装 SendAny</h1>
+          <button type="button" class="btn btn-ghost btn-icon" id="ios-install-close" aria-label="关闭">×</button>
+        </div>
+        <p class="dialog-desc">在 Safari 底部菜单点击“分享”图标，向下滑动并选择“添加到主屏幕”，即可像原生应用一样全屏启动。</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-primary" id="ios-install-ok">我知道了</button>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="toast-region" class="toast-region" role="region" aria-label="通知"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

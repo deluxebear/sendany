@@ -1,0 +1,475 @@
+import type { PeerConnectionSnapshot } from '../net/rtc';
+import { DEVICE_TYPE_LABELS, type PeerInfo } from '../net/signaling';
+import {
+  collectFromDataTransfer,
+  collectFromFileList,
+  type CollectedSelection,
+} from '../transfer/folder-reader';
+import {
+  formatBytes,
+  formatDuration,
+  type TransferProgressSnapshot,
+} from '../transfer/protocol';
+import { triggerBrowserDownload } from '../transfer/receiver';
+import {
+  burstVerificationConfetti,
+  launchPaperPlane,
+  launchWingedParcel,
+} from './animations';
+import {
+  pickAvatarPalette,
+  renderDeviceMascotSvg,
+  renderVerifiedCheckSvg,
+  renderWingedParcelSvg,
+} from './icons';
+import { escapeHtml } from './lobby';
+
+export interface ChatMessageItem {
+  id: string;
+  peerId: string;
+  fromSelf: boolean;
+  text: string;
+  sentAt: number;
+  isNew?: boolean;
+}
+
+export interface SessionCallbacks {
+  onBackMobile: () => void;
+  onRetryConnect: (peerId: string) => void;
+  onSendSelection: (peerId: string, selection: CollectedSelection, anchorEl: HTMLElement | null) => void;
+  onSendText: (peerId: string, text: string) => void;
+  onAcceptTransfer: (transferId: string) => void;
+  onRejectTransfer: (transferId: string) => void;
+  onPauseTransfer: (transferId: string, direction: 'send' | 'receive') => void;
+  onResumeTransfer: (transferId: string, direction: 'send' | 'receive') => void;
+  onCancelTransfer: (transferId: string, direction: 'send' | 'receive') => void;
+  onCopySuccess: () => void;
+  getPeerTargetElement: (peerId: string) => HTMLElement | null;
+}
+
+export class SessionView {
+  private activePeer: PeerInfo | null = null;
+  private rtcSnapshot: PeerConnectionSnapshot | null = null;
+  private transfers: TransferProgressSnapshot[] = [];
+  private messages: ChatMessageItem[] = [];
+  private celebratedIds = new Set<string>();
+  private renderedStructurePeerId: string | null = null;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly callbacks: SessionCallbacks,
+  ) {}
+
+  get currentPeerId(): string | null {
+    return this.activePeer?.id ?? null;
+  }
+
+  setSessionData(
+    peer: PeerInfo | null,
+    rtc: PeerConnectionSnapshot | null,
+    transfers: TransferProgressSnapshot[],
+    messages: ChatMessageItem[],
+  ): void {
+    const peerChanged = peer?.id !== this.renderedStructurePeerId;
+    this.activePeer = peer;
+    this.rtcSnapshot = rtc;
+    this.transfers = transfers;
+    this.messages = messages;
+
+    if (!peer) {
+      this.renderedStructurePeerId = null;
+      this.renderPlaceholder();
+      return;
+    }
+
+    if (peerChanged) {
+      this.renderedStructurePeerId = peer.id;
+      this.renderFullSession();
+    } else {
+      this.updateHeaderStatus();
+      this.renderTransfers();
+      this.renderMessages();
+    }
+  }
+
+  private renderPlaceholder(): void {
+    this.container.innerHTML = `
+      <div class="session-placeholder">
+        <div style="width:4.5rem;height:4.5rem;border-radius:1.4rem;background:var(--bg-soft);display:grid;place-items:center;">
+          ${renderWingedParcelSvg(44)}
+        </div>
+        <h2 class="panel-title">选择一台在线设备开始直传</h2>
+        <p class="panel-subtitle" style="max-width:42ch;">
+          点击左侧任意设备即可建立 WebRTC 点对点直连，支持发送数 GB 大文件、完整文件夹以及即时文本消息。
+        </p>
+      </div>
+    `;
+  }
+
+  private renderFullSession(): void {
+    const peer = this.activePeer!;
+    const palette = pickAvatarPalette(peer.id);
+
+    this.container.innerHTML = `
+      <div class="session-active">
+        <header class="session-header">
+          <div class="session-peer-meta">
+            <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="返回设备列表">←</button>
+            <span class="session-peer-avatar" style="background-color:${palette.bg};">
+              ${renderDeviceMascotSvg(peer.deviceType, peer.id)}
+            </span>
+            <div class="session-peer-titles">
+              <h2 class="session-peer-name">${escapeHtml(peer.name)}</h2>
+              <div class="peer-status-line" id="session-rtc-status"></div>
+            </div>
+          </div>
+          <div class="session-actions">
+            <input type="file" id="pick-files-input" multiple hidden />
+            <input type="file" id="pick-folder-input" webkitdirectory directory multiple hidden />
+            <button type="button" class="btn btn-primary" id="btn-pick-files">发文件</button>
+            <button type="button" class="btn btn-soft" id="btn-pick-folder">发文件夹</button>
+          </div>
+        </header>
+
+        <div class="diagnostic-banner" id="session-diagnostic" hidden></div>
+
+        <div class="drop-zone" id="session-drop-zone">
+          <div class="transfer-list" id="transfer-list" aria-live="polite"></div>
+          <div class="chat-feed" id="chat-feed"></div>
+        </div>
+
+        <form class="chat-composer" id="chat-form">
+          <label for="chat-input" class="visually-hidden">输入要发送的文本消息</label>
+          <textarea
+            id="chat-input"
+            class="chat-textarea"
+            rows="1"
+            placeholder="输入消息（Enter 发送）"
+          ></textarea>
+          <button type="submit" class="btn btn-primary" id="chat-send-btn">发送</button>
+        </form>
+      </div>
+    `;
+
+    const backBtn = this.container.querySelector<HTMLButtonElement>('#mobile-back-btn');
+    backBtn?.addEventListener('click', () => this.callbacks.onBackMobile());
+
+    const fileInput = this.container.querySelector<HTMLInputElement>('#pick-files-input')!;
+    const folderInput = this.container.querySelector<HTMLInputElement>('#pick-folder-input')!;
+    const btnFiles = this.container.querySelector<HTMLButtonElement>('#btn-pick-files')!;
+    const btnFolder = this.container.querySelector<HTMLButtonElement>('#btn-pick-folder')!;
+
+    btnFiles.addEventListener('click', () => fileInput.click());
+    btnFolder.addEventListener('click', () => folderInput.click());
+
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files && fileInput.files.length > 0 && this.activePeer) {
+        const selection = collectFromFileList(fileInput.files);
+        this.callbacks.onSendSelection(this.activePeer.id, selection, btnFiles);
+        launchWingedParcel(btnFiles, this.callbacks.getPeerTargetElement(this.activePeer.id));
+        fileInput.value = '';
+      }
+    });
+
+    folderInput.addEventListener('change', () => {
+      if (folderInput.files && folderInput.files.length > 0 && this.activePeer) {
+        const selection = collectFromFileList(folderInput.files);
+        this.callbacks.onSendSelection(this.activePeer.id, selection, btnFolder);
+        launchWingedParcel(btnFolder, this.callbacks.getPeerTargetElement(this.activePeer.id));
+        folderInput.value = '';
+      }
+    });
+
+    const dropZone = this.container.querySelector<HTMLElement>('#session-drop-zone')!;
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('is-drag-active');
+    });
+    dropZone.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget === null || !dropZone.contains(e.relatedTarget as Node)) {
+        dropZone.classList.remove('is-drag-active');
+      }
+    });
+    dropZone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('is-drag-active');
+      if (!e.dataTransfer || !this.activePeer) return;
+      const selection = await collectFromDataTransfer(e.dataTransfer);
+      if (selection.files.length > 0) {
+        this.callbacks.onSendSelection(this.activePeer.id, selection, dropZone);
+        launchWingedParcel(dropZone, this.callbacks.getPeerTargetElement(this.activePeer.id));
+      }
+    });
+
+    // IME-safe Enter-to-submit (modern-web-guidance: ime-safe-enter-submit)
+    const chatForm = this.container.querySelector<HTMLFormElement>('#chat-form')!;
+    const chatInput = this.container.querySelector<HTMLTextAreaElement>('#chat-input')!;
+    const sendBtn = this.container.querySelector<HTMLButtonElement>('#chat-send-btn')!;
+
+    chatInput.addEventListener('input', () => {
+      chatInput.style.height = 'auto';
+      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+    });
+
+    chatInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        // Block premature submission while IME is composing (including Safari keyCode 229 fallback)
+        if (event.isComposing || event.keyCode === 229) {
+          return;
+        }
+        chatForm.requestSubmit();
+      }
+    });
+
+    chatForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!this.activePeer) return;
+      const text = chatInput.value.trim();
+      if (!text) return;
+      this.callbacks.onSendText(this.activePeer.id, text);
+      launchPaperPlane(
+        sendBtn,
+        this.callbacks.getPeerTargetElement(this.activePeer.id) ??
+          this.container.querySelector('.session-peer-avatar'),
+      );
+      chatInput.value = '';
+      chatInput.style.height = 'auto';
+    });
+
+    this.updateHeaderStatus();
+    this.renderTransfers();
+    this.renderMessages();
+  }
+
+  private updateHeaderStatus(): void {
+    const nameEl = this.container.querySelector<HTMLElement>('.session-peer-name');
+    const statusEl = this.container.querySelector<HTMLElement>('#session-rtc-status');
+    const diagEl = this.container.querySelector<HTMLElement>('#session-diagnostic');
+    if (!statusEl || !this.activePeer) return;
+
+    if (nameEl) {
+      nameEl.textContent = this.activePeer.name;
+    }
+
+    const typeLabel = DEVICE_TYPE_LABELS[this.activePeer.deviceType] || '设备';
+    const state = this.rtcSnapshot?.state ?? 'idle';
+    const label =
+      state === 'connected'
+        ? '已建立 P2P 直连（DTLS 加密）'
+        : state === 'connecting'
+          ? '正在建立局域网直连...'
+          : state === 'reconnecting'
+            ? '网络波动，正在尝试直连重连...'
+            : state === 'failed'
+              ? '直连失败'
+              : '准备连接';
+
+    statusEl.innerHTML = `<span class="status-dot" data-state="${state}" aria-hidden="true"></span><span>${escapeHtml(typeLabel)} · ${label}</span>`;
+
+    if (diagEl) {
+      if (state === 'failed' && this.rtcSnapshot?.diagnostic) {
+        diagEl.hidden = false;
+        diagEl.innerHTML = `
+          <span>${escapeHtml(this.rtcSnapshot.diagnostic)}</span>
+          <button type="button" class="btn btn-soft" id="btn-retry-rtc">重试直连</button>
+        `;
+        diagEl.querySelector('#btn-retry-rtc')?.addEventListener('click', () => {
+          if (this.activePeer) this.callbacks.onRetryConnect(this.activePeer.id);
+        });
+      } else {
+        diagEl.hidden = true;
+        diagEl.innerHTML = '';
+      }
+    }
+  }
+
+  private renderTransfers(): void {
+    const listEl = this.container.querySelector<HTMLElement>('#transfer-list');
+    if (!listEl) return;
+
+    if (this.transfers.length === 0) {
+      listEl.innerHTML = '';
+      return;
+    }
+
+    listEl.innerHTML = this.transfers
+      .map((t) => {
+        const pct =
+          t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
+        const dirText = t.direction === 'send' ? '发送' : '接收';
+        const statusText =
+          t.status === 'waiting_accept'
+            ? t.direction === 'send'
+              ? '等待对方同意接收'
+              : '等待你点击同意保存'
+            : t.status === 'transferring'
+              ? `${formatBytes(t.speedBps)}/s · 剩余 ${formatDuration(t.etaSeconds)}`
+              : t.status === 'paused'
+                ? '已暂停，可随时恢复'
+                : t.status === 'verifying'
+                  ? '正在完成 SHA-256 校验'
+                  : t.status === 'completed'
+                    ? (t.sinkSummary ? `${t.sinkSummary} · SHA-256 校验通过` : '已完成且 SHA-256 校验通过')
+                    : t.status === 'rejected'
+                      ? '对方已拒绝接收'
+                      : t.status === 'cancelled'
+                        ? '已取消'
+                        : t.errorMessage || '传输异常';
+
+        let buttons = '';
+        if (t.status === 'waiting_accept' && t.direction === 'receive') {
+          buttons = `
+            <button type="button" class="btn btn-primary" data-tact="accept" data-tid="${escapeHtml(t.transferId)}">同意并保存</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="reject" data-tid="${escapeHtml(t.transferId)}">拒绝</button>
+          `;
+        } else if (t.status === 'transferring') {
+          buttons = `
+            <button type="button" class="btn btn-soft" data-tact="pause" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">暂停</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">取消</button>
+          `;
+        } else if (t.status === 'paused') {
+          buttons = `
+            <button type="button" class="btn btn-primary" data-tact="resume" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">继续</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">取消</button>
+          `;
+        } else if (t.status === 'waiting_accept' && t.direction === 'send') {
+          buttons = `
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">撤回</button>
+          `;
+        } else if (t.status === 'completed' && t.direction === 'receive' && t.downloadFile) {
+          const dlLabel = t.isFolder || t.files.length > 1 ? '下载 ZIP' : '下载文件';
+          buttons = `
+            <button type="button" class="btn btn-primary" data-tact="save-again" data-tid="${escapeHtml(t.transferId)}">${dlLabel}</button>
+            ${t.cleanupHandle ? `<button type="button" class="btn btn-ghost" data-tact="cleanup" data-tid="${escapeHtml(t.transferId)}">清理缓存</button>` : ''}
+          `;
+        }
+
+        const courierHtml =
+          t.status === 'transferring'
+            ? `<span class="progress-courier" aria-hidden="true">${renderWingedParcelSvg(24)}</span>`
+            : '';
+
+        const verifiedBadge =
+          t.status === 'completed' ? `<span aria-hidden="true">${renderVerifiedCheckSvg(20)}</span>` : '';
+
+        return `
+          <article class="transfer-row" data-tid="${escapeHtml(t.transferId)}" data-status="${t.status}">
+            <div class="transfer-row-top">
+              <div class="transfer-file-info">
+                <div class="transfer-file-title" style="display:flex;align-items:center;gap:0.4rem;">
+                  ${verifiedBadge}
+                  <span>${dirText}：${escapeHtml(t.title)}</span>
+                </div>
+                <div class="transfer-meta tabular">
+                  ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${escapeHtml(statusText)}
+                </div>
+              </div>
+              <div class="transfer-controls">${buttons}</div>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+              <div class="progress-fill" style="width:${pct}%">${courierHtml}</div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    for (const t of this.transfers) {
+      if (t.status === 'completed' && !this.celebratedIds.has(t.transferId)) {
+        this.celebratedIds.add(t.transferId);
+        const row = listEl.querySelector<HTMLElement>(`.transfer-row[data-tid="${CSS.escape(t.transferId)}"]`);
+        if (row) {
+          row.classList.add('is-celebrating');
+          burstVerificationConfetti(row);
+        }
+      }
+    }
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-tact]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.tact;
+        const tid = btn.dataset.tid;
+        const dir = btn.dataset.dir as 'send' | 'receive' | undefined;
+        if (!tid) return;
+        if (act === 'accept') this.callbacks.onAcceptTransfer(tid);
+        else if (act === 'reject') this.callbacks.onRejectTransfer(tid);
+        else if (act === 'pause' && dir) this.callbacks.onPauseTransfer(tid, dir);
+        else if (act === 'resume' && dir) this.callbacks.onResumeTransfer(tid, dir);
+        else if (act === 'cancel' && dir) this.callbacks.onCancelTransfer(tid, dir);
+        else if (act === 'save-again') {
+          const item = this.transfers.find((x) => x.transferId === tid);
+          if (item?.downloadFile) {
+            triggerBrowserDownload(item.downloadFile, item.downloadFilename || 'download');
+          }
+        } else if (act === 'cleanup') {
+          const item = this.transfers.find((x) => x.transferId === tid);
+          void item?.cleanupHandle?.().then(() => {
+            btn.disabled = true;
+            btn.textContent = '已清理';
+          });
+        }
+      });
+    });
+  }
+
+  private renderMessages(): void {
+    const feedEl = this.container.querySelector<HTMLElement>('#chat-feed');
+    if (!feedEl) return;
+
+    if (this.messages.length === 0 && this.transfers.length === 0) {
+      feedEl.innerHTML = `
+        <p class="panel-subtitle" style="text-align:center;padding:2.5rem 0;">
+          拖入文件或发送第一条消息，数据将直接发往对方终端。
+        </p>
+      `;
+      return;
+    }
+
+    feedEl.innerHTML = this.messages
+      .map((m) => {
+        const timeStr = new Date(m.sentAt).toLocaleTimeString('zh-CN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const newClass = m.isNew ? 'is-new' : '';
+        m.isNew = false;
+        return `
+          <div class="chat-bubble-row ${newClass}" data-self="${m.fromSelf}">
+            <div class="chat-bubble">${escapeHtml(m.text)}</div>
+            <div class="chat-meta-row">
+              <button type="button" class="chat-copy-btn" data-copy-id="${escapeHtml(m.id)}">复制</button>
+              <span class="chat-time tabular">${timeStr}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    feedEl.querySelectorAll<HTMLButtonElement>('[data-copy-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.copyId;
+        const msg = this.messages.find((m) => m.id === id);
+        if (!msg) return;
+        try {
+          await navigator.clipboard.writeText(msg.text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = msg.text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        this.callbacks.onCopySuccess();
+      });
+    });
+
+    const dropZone = this.container.querySelector<HTMLElement>('#session-drop-zone');
+    if (dropZone) {
+      dropZone.scrollTop = dropZone.scrollHeight;
+    }
+  }
+}

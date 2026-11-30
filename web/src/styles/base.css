@@ -1,0 +1,324 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  height: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100%;
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  color: var(--ink-primary);
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(64rem 36rem at 12% -6%, rgb(255 93 58 / 0.09), transparent 60%),
+    radial-gradient(56rem 34rem at 92% 4%, rgb(37 99 235 / 0.08), transparent 62%);
+  background-attachment: fixed;
+  overflow-x: clip;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 3px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Interactive controls: distinct hover, active, and focus-visible states */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background-color: var(--accent-strong);
+  color: var(--ink-on-accent);
+  box-shadow: 0 4px 14px rgb(216 67 34 / 0.24);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-strong-hover);
+  box-shadow: 0 6px 18px rgb(216 67 34 / 0.32);
+}
+
+.btn-soft {
+  background-color: var(--bg-soft);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn-soft:hover:not(:disabled) {
+  background-color: var(--bg-soft-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-ghost {
+  background-color: transparent;
+  color: var(--ink-primary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-soft);
+}
+
+.btn-danger-soft {
+  background-color: var(--rose-tint);
+  color: var(--rose);
+}
+
+.btn-danger-soft:hover:not(:disabled) {
+  background-color: #fddada;
+}
+
+.btn-icon {
+  min-height: 2.375rem;
+  min-width: 2.375rem;
+  padding: 0.45rem 0.75rem;
+}
+
+.input-field {
+  width: 100%;
+  min-height: 2.625rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  font-size: var(--text-body);
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.input-field:hover {
+  border-color: var(--ink-muted);
+}
+
+.input-field:focus {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px rgb(216 67 34 / 0.14);
+}
+
+/* Native dialogs: strictly follow modern-web-guidance dialog + top-layer rules */
+dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-float);
+  width: min(29rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2.5rem);
+  overflow: auto;
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(20 33 61 / 0.42);
+  backdrop-filter: blur(4px);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.35rem 1.4rem;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.dialog-title {
+  font-family: var(--font-display);
+  font-size: var(--text-heading);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.dialog-desc {
+  font-size: var(--text-body);
+  color: var(--ink-muted);
+  max-width: 65ch;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  padding-top: 0.25rem;
+}
+
+/* Popover polyfill compatibility */
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+/* Persistent toast stack */
+.toast-region {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.55rem;
+  pointer-events: none;
+}
+
+.toast-item {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  pointer-events: auto;
+  max-width: min(23rem, calc(100vw - 2rem));
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-float);
+  font-size: var(--text-sm);
+}
+
+.toast-item:is(:popover-open, .\:popover-open) {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.toast-item[data-tone='success'] {
+  border-color: #a7e4d1;
+  background-color: #f5fcf9;
+}
+
+.toast-item[data-tone='warn'] {
+  border-color: #f6d59a;
+  background-color: #fffbf2;
+}
+
+.toast-item[data-tone='error'] {
+  border-color: #f6b8b8;
+  background-color: #fff6f6;
+}
+
+.toast-close {
+  flex-shrink: 0;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  border-radius: var(--radius-pill);
+  color: var(--ink-muted);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toast-close:hover {
+  background-color: var(--bg-soft);
+  color: var(--ink-primary);
+}
+
+@media (max-width: 600px) {
+  .toast-region {
+    inset: auto 0.75rem calc(0.75rem + env(safe-area-inset-bottom)) 0.75rem;
+    align-items: stretch;
+  }
+
+  .toast-item {
+    max-width: 100%;
+  }
+}

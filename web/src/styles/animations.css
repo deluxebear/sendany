@@ -1,0 +1,225 @@
+/* Top-layer dialog entry & exit transitions (animate-to-from-top-layer compliant) */
+dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+dialog::backdrop {
+  background-color: rgb(20 33 61 / 0);
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+:is(dialog[open]):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(10px) scale(0.95);
+    }
+  }
+
+  &::backdrop {
+    background-color: rgb(20 33 61 / 0.42);
+
+    @starting-style {
+      background-color: rgb(20 33 61 / 0);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+/* Toast animations */
+.toast-item {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.toast-item:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(10px) scale(0.96);
+    }
+  }
+}
+
+/* Playful chat, mascot, progress, and celebration animations */
+@media (prefers-reduced-motion: no-preference) {
+  .radar-ring-pulse {
+    position: absolute;
+    left: 50%;
+    top: 44%;
+    width: 14rem;
+    height: 14rem;
+    border-radius: 50%;
+    border: 1.5px solid rgb(255 93 58 / 0.28);
+    transform: translate(-50%, -50%) scale(0.5);
+    opacity: 0;
+    pointer-events: none;
+    animation: radar-pulse 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  @keyframes radar-pulse {
+    0% {
+      transform: translate(-50%, -50%) scale(0.45);
+      opacity: 0.65;
+    }
+    100% {
+      transform: translate(-50%, -50%) scale(1.65);
+      opacity: 0;
+    }
+  }
+
+  .peer-card.is-entering {
+    animation: peer-pop-in 380ms linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1) both;
+  }
+
+  @keyframes peer-pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.82) translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+
+  .peer-card.is-drop-target .peer-avatar {
+    animation: mascot-wiggle 480ms ease-in-out infinite alternate;
+  }
+
+  @keyframes mascot-wiggle {
+    from {
+      transform: rotate(-6deg) scale(1.06);
+    }
+    to {
+      transform: rotate(6deg) scale(1.1);
+    }
+  }
+
+  .chat-bubble-row.is-new {
+    animation:
+      bubble-spring 340ms ease-out both,
+      bubble-spring 340ms linear(0, 0.48 16%, 1.07 38%, 0.97 60%, 1.01 80%, 1) both;
+  }
+
+  @keyframes bubble-spring {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .transfer-row[data-status='transferring'] .progress-fill {
+    background-image: repeating-linear-gradient(
+      -55deg,
+      rgb(255 255 255 / 0.24) 0 8px,
+      transparent 8px 16px
+    );
+    background-size: 22px 22px;
+    animation: stripe-march 0.9s linear infinite;
+  }
+
+  @keyframes stripe-march {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: 22px 0;
+    }
+  }
+
+  .transfer-row[data-status='transferring'] .progress-courier {
+    animation: courier-bob 0.65s ease-in-out infinite alternate;
+  }
+
+  @keyframes courier-bob {
+    from {
+      transform: translateY(-60%) rotate(-5deg);
+    }
+    to {
+      transform: translateY(-46%) rotate(5deg);
+    }
+  }
+
+  .transfer-row.is-celebrating {
+    animation: verified-pop 420ms linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1);
+  }
+
+  @keyframes verified-pop {
+    0% {
+      transform: scale(0.97);
+    }
+    60% {
+      transform: scale(1.02);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  /* Flying paper-plane & parcel overlay layer */
+  .flight-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 50;
+    overflow: hidden;
+  }
+
+  .flying-token {
+    position: fixed;
+    width: 2.2rem;
+    height: 2.2rem;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .sparkle-dot {
+    position: fixed;
+    width: 0.48rem;
+    height: 0.48rem;
+    border-radius: 50%;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+}

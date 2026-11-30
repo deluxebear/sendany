@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7857"/>
+      <stop offset="100%" stop-color="#FF5D3A"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="120" y1="140" x2="392" y2="372" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#ECF3FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="116" fill="url(#bg)"/>
+  <circle cx="122" cy="376" r="18" fill="#FFFFFF" fill-opacity="0.35"/>
+  <circle cx="164" cy="342" r="11" fill="#FFFFFF" fill-opacity="0.5"/>
+  <circle cx="144" cy="144" r="10" fill="#FFE082" fill-opacity="0.85"/>
+  <!-- Cute paper plane mascot -->
+  <path d="M116 254L394 128C406 122 418 134 412 146L302 396C296 409 278 409 271 397L228 316L116 276C103 271 103 259 116 254Z" fill="url(#wing)"/>
+  <path d="M228 316L398 136L266 332L276 394C273 398 267 397 264 391L228 316Z" fill="#D9E5FA"/>
+  <path d="M228 316L318 242" stroke="#14213D" stroke-width="10" stroke-linecap="round" stroke-opacity="0.14"/>
+  <!-- Friendly eyes & blush on the plane -->
+  <circle cx="284" cy="224" r="12" fill="#14213D"/>
+  <circle cx="328" cy="204" r="12" fill="#14213D"/>
+  <circle cx="280" cy="220" r="4" fill="#FFFFFF"/>
+  <circle cx="324" cy="200" r="4" fill="#FFFFFF"/>
+  <ellipse cx="272" cy="240" rx="10" ry="6" fill="#FF8A75" fill-opacity="0.7"/>
+  <ellipse cx="342" cy="218" rx="10" ry="6" fill="#FF8A75" fill-opacity="0.7"/>
+  <path d="M302 229C307 236 317 234 320 226" stroke="#14213D" stroke-width="7" stroke-linecap="round"/>
+</svg>

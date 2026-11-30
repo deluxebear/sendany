@@ -1,0 +1,49 @@
+:root {
+  color-scheme: light;
+
+  /* Brand & surface palette */
+  --bg-canvas: #f4f8ff;
+  --bg-surface: #ffffff;
+  --bg-soft: #ecf3ff;
+  --bg-soft-hover: #e1ecff;
+  --border-subtle: #d6e3fa;
+  --border-strong: #b7cef6;
+
+  /* Ink hierarchy (WCAG AA >= 4.5:1) */
+  --ink-primary: #14213d;
+  --ink-muted: #4a5d7a;
+  --ink-on-accent: #ffffff;
+
+  /* Expressive accents */
+  --accent-vivid: #ff5d3a;
+  --accent-strong: #d84322;
+  --accent-strong-hover: #be3517;
+  --accent-tint: #fff0ec;
+
+  /* Semantic state colors */
+  --mint: #0d8a66;
+  --mint-tint: #e7f8f2;
+  --sky: #2563eb;
+  --sky-tint: #ebf2ff;
+  --amber: #b45309;
+  --amber-tint: #fef4e4;
+  --rose: #dc2626;
+  --rose-tint: #feecec;
+
+  /* 2 font families max, tabular-nums for live telemetry */
+  --font-display: 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei', ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-body: 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+
+  /* Strict 3-size body scale (>= 13px above the fold) */
+  --text-heading: 1.125rem;
+  --text-body: 0.9375rem;
+  --text-sm: 0.8125rem;
+
+  /* Radii & elevation */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+  --shadow-soft: 0 8px 24px rgb(20 33 61 / 0.06);
+  --shadow-float: 0 18px 44px rgb(20 33 61 / 0.14);
+}

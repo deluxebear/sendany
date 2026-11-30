@@ -1,0 +1,22 @@
+{
+  "name": "sendany-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@oddbird/popover-polyfill": "^0.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.8.2",
+    "uqr": "^0.1.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  }
+}

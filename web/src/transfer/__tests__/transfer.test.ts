@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
+import { StreamingStoreZipWriter } from '../store-zip';
+import { sanitizeRelativePath } from '../folder-reader';
+import {
+  ControlChunkAssembler,
+  decodeFileChunkFrame,
+  encodeFileChunkFrame,
+  makeTransferTag,
+  splitControlPayload,
+  type ControlMessage,
+} from '../protocol';
+
+describe('IncrementalSha256', () => {
+  it('matches NIST test vectors across single and multi-chunk updates', () => {
+    const empty = new IncrementalSha256().digestHex();
+    expect(empty).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+
+    const abc = new IncrementalSha256().update(new TextEncoder().encode('abc')).digestHex();
+    expect(abc).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+    const msg = new TextEncoder().encode(
+      'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq',
+    );
+    const chunked = new IncrementalSha256();
+    for (let i = 0; i < msg.length; i += 7) {
+      chunked.update(msg.subarray(i, Math.min(i + 7, msg.length)));
+    }
+    expect(chunked.digestHex()).toBe(
+      '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
+    );
+  });
+
+  it('computes consistent block-tree hashes across empty, partial, and multi-block inputs', async () => {
+    const emptyTree = await finalizeBlockTreeHash([]);
+    expect(emptyTree).toBe(
+      await finalizeBlockTreeHash([await sha256Block(new Uint8Array(0))]).then(() =>
+        new IncrementalSha256().update(new Uint8Array(0)).digestHex(),
+      ),
+    );
+
+    const part1 = new Uint8Array(1024).fill(0x41);
+    const part2 = new Uint8Array(513).fill(0x42);
+    const d1 = await sha256Block(part1);
+    const d2 = await sha256Block(part2);
+    const rootA = await finalizeBlockTreeHash([d1, d2]);
+    const rootB = await finalizeBlockTreeHash([
+      new IncrementalSha256().update(part1).digest(),
+      new IncrementalSha256().update(part2).digest(),
+    ]);
+    expect(rootA).toBe(rootB);
+    expect(rootA).toHaveLength(64);
+  });
+});
+
+describe('sanitizeRelativePath', () => {
+  it('normalizes safe relative paths and rejects traversal attacks', () => {
+    expect(sanitizeRelativePath('/photos\\2026/img.png')).toBe('photos/2026/img.png');
+    expect(sanitizeRelativePath('./docs/./readme.md')).toBe('docs/readme.md');
+    expect(() => sanitizeRelativePath('../etc/passwd')).toThrow();
+    expect(() => sanitizeRelativePath('foo/../../secret')).toThrow();
+    expect(() => sanitizeRelativePath('///')).toThrow();
+  });
+});
+
+describe('binary chunk framing', () => {
+  it('round-trips tag, fileIndex, large >4GB offset, and payload', () => {
+    const tag = makeTransferTag('transfer-abc-123');
+    const offset = 5_000_000_123;
+    const payload = new Uint8Array([1, 2, 3, 4, 255]);
+    const buf = encodeFileChunkFrame(tag, 7, offset, payload);
+    const decoded = decodeFileChunkFrame(buf);
+    expect(decoded.transferTag).toBe(tag);
+    expect(decoded.fileIndex).toBe(7);
+    expect(decoded.offset).toBe(offset);
+    expect(Array.from(decoded.payload)).toEqual([1, 2, 3, 4, 255]);
+  });
+
+  it('chunks and reassembles oversized >100KB folder offer control messages', () => {
+    const files = Array.from({ length: 800 }, (_, i) => ({
+      index: i,
+      name: `asset-${i}.png`,
+      relativePath: `my-folder/nested/dir-${i % 10}/asset-${i}.png`,
+      size: 1024 * (i + 1),
+      mime: 'image/png',
+      fingerprint: `fp-${i}`,
+    }));
+    const offer: ControlMessage = {
+      type: 'offer',
+      transferId: 'tx-big-folder',
+      transferTag: makeTransferTag('tx-big-folder'),
+      isFolder: true,
+      rootName: 'my-folder',
+      totalBytes: 123456789,
+      files,
+    };
+
+    const raw = JSON.stringify(offer);
+    expect(raw.length).toBeGreaterThan(100_000);
+
+    const frames = splitControlPayload(raw, () => 'chunk-id-1');
+    expect(frames.length).toBeGreaterThan(2);
+
+    const assembler = new ControlChunkAssembler();
+    let reassembled: ControlMessage | null = null;
+    for (const f of frames) {
+      reassembled = assembler.push(f);
+    }
+    expect(reassembled).toEqual(offer);
+  });
+});
+
+describe('StreamingStoreZipWriter', () => {
+  it('produces a valid multi-file UTF-8 ZIP verified by Python zipfile', async () => {
+    let buffer = new Uint8Array(0);
+    const writer = new StreamingStoreZipWriter((offset, data) => {
+      const needed = offset + data.byteLength;
+      if (needed > buffer.byteLength) {
+        const next = new Uint8Array(needed);
+        next.set(buffer);
+        buffer = next;
+      }
+      buffer.set(data, offset);
+    });
+
+    const f1 = new TextEncoder().encode('你好 SendAny 局域网直传!');
+    const f2 = new Uint8Array(65537);
+    for (let i = 0; i < f2.length; i++) f2[i] = i & 0xff;
+
+    await writer.beginEntry('文件夹/问候.txt', f1.byteLength);
+    await writer.writeChunk(f1);
+    await writer.endEntry();
+
+    await writer.beginEntry('文件夹/binary.bin', f2.byteLength);
+    await writer.writeChunk(f2.subarray(0, 12345));
+    await writer.writeChunk(f2.subarray(12345));
+    await writer.endEntry();
+
+    await writer.finalize();
+
+    const dir = mkdtempSync(join(tmpdir(), 'sendany-zip-'));
+    try {
+      const zipPath = join(dir, 'test.zip');
+      writeFileSync(zipPath, buffer);
+      const output = execFileSync(
+        'python3',
+        [
+          '-c',
+          `import zipfile, sys; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print('|'.join(z.namelist())); print(z.read('文件夹/问候.txt').decode('utf-8'))`,
+          zipPath,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(output).toContain('文件夹/问候.txt|文件夹/binary.bin');
+      expect(output).toContain('你好 SendAny 局域网直传!');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
