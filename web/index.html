@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="orbit" data-scheme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#FF5D3A" />
+    <meta name="theme-color" content="#f3f7ff" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="SendAny" />
@@ -16,7 +16,7 @@
     <p class="visually-hidden">屏幕阅读器通知区域</p>
     <div id="sr-live-region" class="visually-hidden" aria-live="assertive"></div>
 
-    <div class="app-shell" id="app-shell" data-mobile-view="lobby">
+    <div class="app-shell" id="app-shell" data-mobile-view="lobby" data-session-open="false">
       <header class="topbar">
         <div class="brand-group">
           <a href="/" class="brand-mark">
@@ -30,14 +30,24 @@
           </button>
         </div>
 
-        <div class="mode-switch" role="tablist" aria-label="发现模式">
-          <button type="button" role="tab" class="mode-tab" id="tab-lobby" aria-selected="true">局域网大厅</button>
-          <button type="button" role="tab" class="mode-tab" id="tab-room" aria-selected="false">私密房间</button>
+        <div class="topbar-center">
+          <div class="mode-switch" role="tablist" aria-label="发现模式">
+            <button type="button" role="tab" class="mode-tab" id="tab-lobby" aria-selected="true">局域网大厅</button>
+            <button type="button" role="tab" class="mode-tab" id="tab-room" aria-selected="false">私密房间</button>
+          </div>
+
+          <div class="theme-switch" role="radiogroup" aria-label="界面风格">
+            <button type="button" role="radio" class="theme-chip" data-theme-pick="orbit" aria-checked="true" title="液态星座空间场">星座</button>
+            <button type="button" role="radio" class="theme-chip" data-theme-pick="tactile" aria-checked="false" title="精密触感工业台">工业</button>
+            <button type="button" role="radio" class="theme-chip" data-theme-pick="radar" aria-checked="false" title="深空雷达指挥舱">雷达</button>
+          </div>
         </div>
 
         <div class="topbar-actions">
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-scheme-toggle" aria-label="切换浅色或深色主题" title="切换浅色 / 深色主题"></button>
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-sound-toggle" aria-label="切换触觉提示音" title="开启 / 静音提示音" aria-pressed="true"></button>
           <button type="button" class="room-pill-btn" id="btn-qr-share">扫码加入</button>
-          <button type="button" class="btn btn-soft" id="btn-install-app" hidden>安装应用</button>
+          <button type="button" class="btn btn-soft" id="btn-install-app">安装应用</button>
           <button type="button" class="btn btn-ghost btn-icon" id="btn-help" aria-label="证书与传输说明">?</button>
         </div>
       </header>
@@ -128,20 +138,38 @@
     <dialog id="help-dialog" closedby="any" aria-labelledby="help-dialog-title">
       <div class="dialog-body">
         <div class="dialog-header">
-          <h1 class="dialog-title" id="help-dialog-title">HTTPS 证书与安装指南</h1>
+          <h1 class="dialog-title" id="help-dialog-title">HTTPS 证书与直传说明</h1>
           <button type="button" class="btn btn-ghost btn-icon" id="help-dialog-close" aria-label="关闭">×</button>
         </div>
         <p class="dialog-desc">
-          所有文件与文本均通过 WebRTC DataChannel 在两台终端之间加密直传，绝不经过服务器中转。
+          所有文件与文本均通过 4 通道 WebRTC DataChannel 在两台终端之间加密直传，绝不经过服务器中转。
         </p>
         <div style="display:flex;flex-direction:column;gap:0.65rem;" id="help-ca-section">
-          <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-primary">下载本地根证书 (ca.crt)</a>
+          <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-primary">下载本地根证书 (sendany-ca.crt)</a>
           <p class="panel-subtitle">
-            在手机或电脑系统信任一次本地根证书后，即可消除浏览器安全警告、启用大文件流式直写入磁盘，并支持一键安装为桌面/主屏幕应用。
+            在系统信任一次本地根证书后，即可消除浏览器安全警告、解锁本地高速落盘与地址栏 PWA 一键安装。
           </p>
         </div>
         <div class="dialog-actions">
           <button type="button" class="btn btn-soft" id="help-ok-btn">知道了</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Smart PWA install & local CA trust dialog -->
+    <dialog id="pwa-install-dialog" closedby="any" aria-labelledby="pwa-install-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="pwa-install-title">安装 SendAny 到桌面 / 主屏幕</h1>
+          <button type="button" class="btn btn-ghost btn-icon" id="pwa-install-close" aria-label="关闭">×</button>
+        </div>
+        <p class="dialog-desc" id="pwa-install-status-desc">
+          安装为独立应用后，可从系统应用启动器或手机主屏幕直接打开 SendAny。
+        </p>
+        <div class="pwa-guide-list" id="pwa-install-steps"></div>
+        <div class="dialog-actions" id="pwa-install-actions">
+          <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-soft" id="pwa-download-ca-link">下载本地根证书 (ca.crt)</a>
+          <button type="button" class="btn btn-primary" id="pwa-install-ok">我知道了</button>
         </div>
       </div>
     </dialog>

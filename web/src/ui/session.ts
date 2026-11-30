@@ -23,6 +23,8 @@ import {
   renderWingedParcelSvg,
 } from './icons';
 import { escapeHtml } from './lobby';
+import type { ColorScheme, ThemeStyle } from './theme';
+import { ThroughputWaveform } from './waveform';
 
 export interface ChatMessageItem {
   id: string;
@@ -44,6 +46,7 @@ export interface SessionCallbacks {
   onResumeTransfer: (transferId: string, direction: 'send' | 'receive') => void;
   onCancelTransfer: (transferId: string, direction: 'send' | 'receive') => void;
   onCopySuccess: () => void;
+  onTransferCompleted?: (peerId: string, transferId: string) => void;
   getPeerTargetElement: (peerId: string) => HTMLElement | null;
 }
 
@@ -54,6 +57,7 @@ export class SessionView {
   private messages: ChatMessageItem[] = [];
   private celebratedIds = new Set<string>();
   private renderedStructurePeerId: string | null = null;
+  private readonly waveform = new ThroughputWaveform();
 
   constructor(
     private readonly container: HTMLElement,
@@ -62,6 +66,11 @@ export class SessionView {
 
   get currentPeerId(): string | null {
     return this.activePeer?.id ?? null;
+  }
+
+  setAppearance(theme: ThemeStyle, scheme: ColorScheme): void {
+    this.waveform.setAppearance(theme, scheme);
+    this.updateTelemetryBar();
   }
 
   setSessionData(
@@ -78,15 +87,18 @@ export class SessionView {
 
     if (!peer) {
       this.renderedStructurePeerId = null;
+      this.waveform.reset();
       this.renderPlaceholder();
       return;
     }
 
     if (peerChanged) {
       this.renderedStructurePeerId = peer.id;
+      this.waveform.reset();
       this.renderFullSession();
     } else {
       this.updateHeaderStatus();
+      this.updateTelemetryBar();
       this.renderTransfers();
       this.renderMessages();
     }
@@ -114,7 +126,7 @@ export class SessionView {
       <div class="session-active">
         <header class="session-header">
           <div class="session-peer-meta">
-            <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="返回设备列表">←</button>
+            <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="收起会话面板并返回空间画布" title="收起会话">←</button>
             <span class="session-peer-avatar" style="background-color:${palette.bg};">
               ${renderDeviceMascotSvg(peer.deviceType, peer.id)}
             </span>
@@ -130,6 +142,17 @@ export class SessionView {
             <button type="button" class="btn btn-soft" id="btn-pick-folder">发文件夹</button>
           </div>
         </header>
+
+        <div class="session-telemetry-bar" id="session-telemetry-bar" hidden>
+          <div class="telemetry-stats">
+            <span class="telemetry-live tabular" id="waveform-speed">0 B/s</span>
+            <span class="telemetry-peak tabular" id="waveform-peak">峰值 0 B/s</span>
+            <span class="telemetry-channels" id="telemetry-channels" title="4 路并发 WebRTC DataChannel">
+              <i></i><i></i><i></i><i></i>
+            </span>
+          </div>
+          <canvas class="waveform-canvas" id="waveform-canvas" height="44" aria-hidden="true"></canvas>
+        </div>
 
         <div class="diagnostic-banner" id="session-diagnostic" hidden></div>
 
@@ -238,8 +261,37 @@ export class SessionView {
     });
 
     this.updateHeaderStatus();
+    this.updateTelemetryBar();
     this.renderTransfers();
     this.renderMessages();
+  }
+
+  private updateTelemetryBar(): void {
+    const bar = this.container.querySelector<HTMLElement>('#session-telemetry-bar');
+    const canvas = this.container.querySelector<HTMLCanvasElement>('#waveform-canvas');
+    const speedEl = this.container.querySelector<HTMLElement>('#waveform-speed');
+    const peakEl = this.container.querySelector<HTMLElement>('#waveform-peak');
+    const channelsEl = this.container.querySelector<HTMLElement>('#telemetry-channels');
+    if (!bar || !canvas || !speedEl || !peakEl || !channelsEl) return;
+
+    const active = this.transfers.filter((t) => t.status === 'transferring' || t.status === 'verifying');
+    const hasCompleted = this.transfers.some((t) => t.status === 'completed');
+
+    if (active.length === 0 && !hasCompleted) {
+      bar.hidden = true;
+      return;
+    }
+
+    bar.hidden = false;
+    const totalSpeed = active.reduce((sum, t) => sum + (t.speedBps || 0), 0);
+    if (active.length > 0) {
+      this.waveform.pushSample(totalSpeed);
+    }
+
+    speedEl.textContent = active.length > 0 ? `${formatBytes(totalSpeed)}/s` : '直传校验完成';
+    peakEl.textContent = `峰值 ${formatBytes(this.waveform.getPeakBps())}/s`;
+    channelsEl.dataset.active = active.length > 0 ? 'true' : 'false';
+    this.waveform.draw(canvas);
   }
 
   private updateHeaderStatus(): void {
@@ -382,6 +434,9 @@ export class SessionView {
         if (row) {
           row.classList.add('is-celebrating');
           burstVerificationConfetti(row);
+        }
+        if (this.activePeer) {
+          this.callbacks.onTransferCompleted?.(this.activePeer.id, t.transferId);
         }
       }
     }

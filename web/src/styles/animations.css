@@ -1,4 +1,4 @@
-/* Top-layer dialog entry & exit transitions (animate-to-from-top-layer compliant) */
+/* Top-layer dialog entry & exit transitions */
 dialog {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
@@ -14,7 +14,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background-color: rgb(20 33 61 / 0);
+  background-color: rgb(2 6 23 / 0);
   transition-property: background-color, display, overlay;
   transition-duration: 0.24s;
   transition-timing-function: ease-out;
@@ -37,10 +37,10 @@ dialog::backdrop {
   }
 
   &::backdrop {
-    background-color: rgb(20 33 61 / 0.42);
+    background-color: rgb(2 6 23 / 0.48);
 
     @starting-style {
-      background-color: rgb(20 33 61 / 0);
+      background-color: rgb(2 6 23 / 0);
     }
   }
 }
@@ -77,50 +77,79 @@ dialog::backdrop {
   }
 }
 
-/* Playful chat, mascot, progress, and celebration animations */
+/* Spatial nodes, telemetry channels, transfer progress & flying tokens */
 @media (prefers-reduced-motion: no-preference) {
-  .radar-ring-pulse {
-    position: absolute;
-    left: 50%;
-    top: 44%;
-    width: 14rem;
-    height: 14rem;
-    border-radius: 50%;
-    border: 1.5px solid rgb(255 93 58 / 0.28);
-    transform: translate(-50%, -50%) scale(0.5);
-    opacity: 0;
-    pointer-events: none;
-    animation: radar-pulse 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  }
-
-  @keyframes radar-pulse {
-    0% {
-      transform: translate(-50%, -50%) scale(0.45);
-      opacity: 0.65;
-    }
-    100% {
-      transform: translate(-50%, -50%) scale(1.65);
-      opacity: 0;
-    }
-  }
-
   .peer-card.is-entering {
-    animation: peer-pop-in 380ms linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1) both;
+    animation: peer-pop-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   @keyframes peer-pop-in {
     from {
       opacity: 0;
-      transform: scale(0.82) translateY(8px);
+      scale: 0.82;
     }
     to {
       opacity: 1;
-      transform: scale(1) translateY(0);
+      scale: 1;
+    }
+  }
+
+  .self-beacon-pulse {
+    position: absolute;
+    inset: -6px;
+    border-radius: inherit;
+    border: 1.5px solid var(--accent-vivid);
+    opacity: 0;
+    pointer-events: none;
+    animation: beacon-ring 3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  @keyframes beacon-ring {
+    0% {
+      transform: scale(0.96);
+      opacity: 0.65;
+    }
+    100% {
+      transform: scale(1.36);
+      opacity: 0;
+    }
+  }
+
+  @keyframes cable-pulse {
+    from {
+      stroke-dashoffset: 36;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .telemetry-channels[data-active='true'] i:nth-child(1) {
+    animation: ch-bar 0.7s ease-in-out infinite alternate;
+  }
+  .telemetry-channels[data-active='true'] i:nth-child(2) {
+    animation: ch-bar 0.7s ease-in-out 0.15s infinite alternate;
+  }
+  .telemetry-channels[data-active='true'] i:nth-child(3) {
+    animation: ch-bar 0.7s ease-in-out 0.3s infinite alternate;
+  }
+  .telemetry-channels[data-active='true'] i:nth-child(4) {
+    animation: ch-bar 0.7s ease-in-out 0.45s infinite alternate;
+  }
+
+  @keyframes ch-bar {
+    from {
+      transform: scaleY(0.45);
+      opacity: 0.55;
+    }
+    to {
+      transform: scaleY(1.1);
+      opacity: 1;
     }
   }
 
   .peer-card.is-drop-target .peer-avatar {
-    animation: mascot-wiggle 480ms ease-in-out infinite alternate;
+    animation: mascot-wiggle 440ms ease-in-out infinite alternate;
   }
 
   @keyframes mascot-wiggle {
@@ -133,9 +162,7 @@ dialog::backdrop {
   }
 
   .chat-bubble-row.is-new {
-    animation:
-      bubble-spring 340ms ease-out both,
-      bubble-spring 340ms linear(0, 0.48 16%, 1.07 38%, 0.97 60%, 1.01 80%, 1) both;
+    animation: bubble-spring 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   @keyframes bubble-spring {
@@ -182,7 +209,7 @@ dialog::backdrop {
   }
 
   .transfer-row.is-celebrating {
-    animation: verified-pop 420ms linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1);
+    animation: verified-pop 420ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @keyframes verified-pop {
@@ -197,7 +224,6 @@ dialog::backdrop {
     }
   }
 
-  /* Flying paper-plane & parcel overlay layer */
   .flight-layer {
     position: fixed;
     inset: 0;

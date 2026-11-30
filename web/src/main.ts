@@ -16,9 +16,12 @@ import { formatBytes, type ControlMessage, type TransferProgressSnapshot } from 
 import { TransferReceiver } from './transfer/receiver';
 import { TransferSender, type PeerTransport } from './transfer/sender';
 import { closeTopLayerDialog, wireDialogEnhancements } from './ui/dialog';
+import { renderInstallIconSvg, renderSchemeIconSvg, renderSoundIconSvg } from './ui/icons';
 import { LobbyView } from './ui/lobby';
 import { renderQrSvg } from './ui/qr';
 import { SessionView, type ChatMessageItem } from './ui/session';
+import { SoundEngine } from './ui/sound';
+import { ThemeManager, type ThemeStyle } from './ui/theme';
 import { ToastManager } from './ui/toast';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -31,6 +34,9 @@ const STORAGE_ROOM_KEY = 'sendany_last_room';
 const STORAGE_CLIENT_ID_KEY = 'sendany_client_id';
 
 const toast = new ToastManager();
+const themeManager = new ThemeManager();
+const sound = new SoundEngine();
+
 const appShell = document.getElementById('app-shell')!;
 const lobbyPanel = document.getElementById('lobby-panel')!;
 const sessionPanel = document.getElementById('session-panel')!;
@@ -40,6 +46,9 @@ const btnRenameSelf = document.getElementById('btn-rename-self') as HTMLButtonEl
 const tabLobby = document.getElementById('tab-lobby')!;
 const tabRoom = document.getElementById('tab-room')!;
 const btnInstall = document.getElementById('btn-install-app') as HTMLButtonElement;
+const btnSchemeToggle = document.getElementById('btn-scheme-toggle') as HTMLButtonElement;
+const btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
+const themeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]'));
 
 // Dialog elements
 const incomingDialog = document.getElementById('incoming-dialog') as HTMLDialogElement;
@@ -62,6 +71,10 @@ const authErrorMsg = document.getElementById('auth-error-msg')!;
 const helpDialog = document.getElementById('help-dialog') as HTMLDialogElement;
 const helpCaSection = document.getElementById('help-ca-section')!;
 const iosInstallDialog = document.getElementById('ios-install-dialog') as HTMLDialogElement;
+const pwaInstallDialog = document.getElementById('pwa-install-dialog') as HTMLDialogElement;
+const pwaInstallStatusDesc = document.getElementById('pwa-install-status-desc')!;
+const pwaInstallSteps = document.getElementById('pwa-install-steps')!;
+const pwaDownloadCaLink = document.getElementById('pwa-download-ca-link') as HTMLAnchorElement;
 
 // State
 const deviceType = detectDeviceType();
@@ -89,6 +102,7 @@ let serverConfig: ServerConfig = {
 };
 
 let selfId = '';
+let selfStatus = 'connecting';
 let peers: PeerInfo[] = [];
 let selectedPeerId: string | null = null;
 const rtcSnapshots = new Map<string, PeerConnectionSnapshot>();
@@ -96,6 +110,7 @@ const chatByPeer = new Map<string, ChatMessageItem[]>();
 const pendingOfferQueue: TransferProgressSnapshot[] = [];
 let activeIncomingTransferId: string | null = null;
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+let swReady = false;
 
 // Core engines
 const signaling = new SignalingClient(myName, deviceType, currentRoom, clientId);
@@ -138,30 +153,44 @@ function flushQueuedSends(peerId: string): void {
 
 const lobbyView = new LobbyView(lobbyPanel, {
   onSelectPeer: (peerId) => {
+    sound.playSelect(themeManager.getTheme());
     selectedPeerId = peerId;
+    appShell.dataset.sessionOpen = 'true';
     appShell.dataset.mobileView = 'session';
     rtc.ensureConnected(peerId);
     lobbyView.setSelectedPeer(peerId);
     refreshSessionView();
   },
-  onDropFilesOnPeer: (peerId, selection) => {
+  onDropFilesOnPeer: (peerId, selection, targetEl) => {
+    sound.playLaunch(themeManager.getTheme());
+    lobbyView.emitBeamToPeer(peerId, targetEl);
     sendSelectionToPeer(peerId, selection);
   },
   onOpenRoomQr: () => openRoomQrModal(),
   onLeaveRoom: () => switchRoom('lobby'),
+  onClickSelf: () => openRenameModal(),
+  onHoverPeer: () => sound.playHoverLock(themeManager.getTheme()),
 });
 
 const sessionView = new SessionView(sessionPanel, {
   onBackMobile: () => {
+    selectedPeerId = null;
+    appShell.dataset.sessionOpen = 'false';
     appShell.dataset.mobileView = 'lobby';
+    lobbyView.setSelectedPeer(null);
+    refreshSessionView();
   },
   onRetryConnect: (peerId) => {
     rtc.retryPeer(peerId);
   },
-  onSendSelection: (peerId, selection) => {
+  onSendSelection: (peerId, selection, anchorEl) => {
+    sound.playLaunch(themeManager.getTheme());
+    lobbyView.emitBeamToPeer(peerId, anchorEl);
     sendSelectionToPeer(peerId, selection);
   },
   onSendText: (peerId, text) => {
+    sound.playLaunch(themeManager.getTheme());
+    lobbyView.emitBeamToPeer(peerId);
     sendTextToPeer(peerId, text);
   },
   onAcceptTransfer: (transferId) => {
@@ -185,11 +214,16 @@ const sessionView = new SessionView(sessionPanel, {
   onCopySuccess: () => {
     void toast.show('文本已复制到剪贴板', 'success', 2200);
   },
+  onTransferCompleted: (peerId) => {
+    sound.playComplete(themeManager.getTheme());
+    lobbyView.emitArrival(peerId);
+  },
   getPeerTargetElement: (peerId) => lobbyView.getPeerCardElement(peerId),
 });
 
 function sendSelectionToPeer(peerId: string, selection: CollectedSelection): void {
   selectedPeerId = peerId;
+  appShell.dataset.sessionOpen = 'true';
   appShell.dataset.mobileView = 'session';
   lobbyView.setSelectedPeer(peerId);
 
@@ -238,6 +272,7 @@ function handlePeerControl(transport: PeerTransport, msg: ControlMessage): void 
       void toast.show(`收到来自 ${peerName} 的消息`, 'info', 3600);
       if (!selectedPeerId) {
         selectedPeerId = transport.peerId;
+        appShell.dataset.sessionOpen = 'true';
         lobbyView.setSelectedPeer(selectedPeerId);
       }
     }
@@ -283,18 +318,30 @@ function showNextIncomingModal(): void {
   incomingDesc.textContent = `${senderName} 想通过点对点直传向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
 
   selectedPeerId = offer.peerId;
+  appShell.dataset.sessionOpen = 'true';
   appShell.dataset.mobileView = 'session';
   lobbyView.setSelectedPeer(offer.peerId);
   refreshSessionView();
   incomingDialog.showModal();
 }
 
+function syncAllTransfersToLobby(): void {
+  const allTransfers = peers.flatMap((p) => [
+    ...sender.getJobsForPeer(p.id),
+    ...receiver.getJobsForPeer(p.id),
+  ]);
+  lobbyView.setTransfers(allTransfers);
+}
+
 function refreshSessionView(): void {
+  syncAllTransfersToLobby();
   const peer = peers.find((p) => p.id === selectedPeerId) ?? null;
   if (!peer) {
+    appShell.dataset.sessionOpen = 'false';
     sessionView.setSessionData(null, null, [], []);
     return;
   }
+  appShell.dataset.sessionOpen = 'true';
   const rtcSnap = rtcSnapshots.get(peer.id) ?? rtc.getState(peer.id);
   const combinedTransfers = [
     ...sender.getJobsForPeer(peer.id),
@@ -305,12 +352,14 @@ function refreshSessionView(): void {
 }
 
 function refreshViews(): void {
+  lobbyView.setSelfInfo(myName, deviceType, selfStatus);
   lobbyView.setRoom(currentRoom);
   lobbyView.setPeers(peers);
   refreshSessionView();
 }
 
 function updateSelfStatusDot(status: string): void {
+  selfStatus = status;
   selfOnlineDot.dataset.status = status;
   const label =
     status === 'connected'
@@ -319,6 +368,7 @@ function updateSelfStatusDot(status: string): void {
         ? '正在连接信令服务 · 点击修改设备名称'
         : '未联机 · 点击修改设备名称';
   btnRenameSelf.title = label;
+  lobbyView.setSelfInfo(myName, deviceType, status);
 }
 
 function openRenameModal(): void {
@@ -334,6 +384,7 @@ function switchRoom(room: string): void {
   localStorage.setItem(STORAGE_ROOM_KEY, currentRoom);
   rtc.closeAll();
   selectedPeerId = null;
+  appShell.dataset.sessionOpen = 'false';
   appShell.dataset.mobileView = 'lobby';
   syncRoomTabs();
   signaling.joinRoom(currentRoom);
@@ -391,6 +442,7 @@ signaling.onEvent((ev) => {
     case 'peer_joined':
       if (ev.peer.id !== selfId && !peers.some((p) => p.id === ev.peer.id)) {
         peers = [...peers, ev.peer];
+        sound.playPeerJoin(themeManager.getTheme());
         refreshViews();
       }
       break;
@@ -399,6 +451,7 @@ signaling.onEvent((ev) => {
       rtc.closePeer(ev.peerId);
       if (selectedPeerId === ev.peerId) {
         selectedPeerId = null;
+        appShell.dataset.sessionOpen = 'false';
         appShell.dataset.mobileView = 'lobby';
       }
       refreshViews();
@@ -442,6 +495,7 @@ wireDialogEnhancements(renameDialog);
 wireDialogEnhancements(authDialog);
 wireDialogEnhancements(helpDialog);
 wireDialogEnhancements(iosInstallDialog);
+wireDialogEnhancements(pwaInstallDialog);
 
 incomingAcceptBtn.addEventListener('click', () => {
   const tid = activeIncomingTransferId;
@@ -513,6 +567,8 @@ document.getElementById('help-ok-btn')?.addEventListener('click', () => void clo
 
 document.getElementById('ios-install-close')?.addEventListener('click', () => void closeTopLayerDialog(iosInstallDialog));
 document.getElementById('ios-install-ok')?.addEventListener('click', () => void closeTopLayerDialog(iosInstallDialog));
+document.getElementById('pwa-install-close')?.addEventListener('click', () => void closeTopLayerDialog(pwaInstallDialog));
+document.getElementById('pwa-install-ok')?.addEventListener('click', () => void closeTopLayerDialog(pwaInstallDialog));
 
 document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -532,7 +588,53 @@ document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
   }
 });
 
-// PWA installability
+// Theme, Scheme & Sound controls
+function syncAppearanceControls(): void {
+  const theme = themeManager.getTheme();
+  const scheme = themeManager.getScheme();
+  for (const btn of themeButtons) {
+    btn.setAttribute('aria-checked', btn.dataset.themePick === theme ? 'true' : 'false');
+  }
+  btnSchemeToggle.innerHTML = renderSchemeIconSvg(scheme);
+  btnSchemeToggle.setAttribute('aria-pressed', scheme === 'dark' ? 'true' : 'false');
+  lobbyView.setAppearance(theme, scheme);
+  sessionView.setAppearance(theme, scheme);
+}
+
+function syncSoundButton(): void {
+  const on = sound.isEnabled();
+  btnSoundToggle.innerHTML = renderSoundIconSvg(on);
+  btnSoundToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btnSoundToggle.title = on ? '点击静音提示音' : '点击开启提示音';
+}
+
+syncAppearanceControls();
+syncSoundButton();
+
+themeManager.onChange(() => {
+  syncAppearanceControls();
+});
+
+for (const btn of themeButtons) {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.themePick as ThemeStyle | undefined;
+    if (!next) return;
+    themeManager.setTheme(next);
+    sound.playThemeSwitch();
+  });
+}
+
+btnSchemeToggle.addEventListener('click', () => {
+  themeManager.toggleScheme();
+  sound.playThemeSwitch();
+});
+
+btnSoundToggle.addEventListener('click', () => {
+  sound.toggle();
+  syncSoundButton();
+});
+
+// PWA installability (always visible outside standalone mode with smart fallback guidance)
 const isStandalone =
   window.matchMedia('(display-mode: standalone)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -541,9 +643,8 @@ const isIosSafari =
   /safari/i.test(navigator.userAgent) &&
   !/crios|fxios/i.test(navigator.userAgent);
 
-if (!isStandalone && isIosSafari) {
-  btnInstall.hidden = false;
-}
+btnInstall.innerHTML = `${renderInstallIconSvg()}<span class="install-btn-label">安装应用</span>`;
+btnInstall.hidden = isStandalone;
 
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
@@ -559,6 +660,38 @@ window.addEventListener('appinstalled', () => {
   void toast.show('SendAny 已安装到设备桌面', 'success', 3000);
 });
 
+function openSmartInstallDialog(): void {
+  pwaDownloadCaLink.hidden = !serverConfig.hasLocalCa;
+  if (!swReady && serverConfig.tlsEnabled) {
+    pwaInstallStatusDesc.textContent =
+      '当前浏览器尚未信任本地 HTTPS 根证书，浏览器已自动隐藏原生一键安装图标。完成下方一步信任后刷新即可一键安装为桌面应用：';
+    pwaInstallSteps.innerHTML = `
+      <div class="pwa-guide-item">
+        <strong>1. 下载并信任本地根证书</strong>
+        <p class="panel-subtitle">点击下方「下载本地根证书」后，按对应系统设为受信任根证书（Linux Arch 可运行 <code>sudo trust anchor --store ~/.config/sendany/certs/ca-cert.pem</code>）。</p>
+      </div>
+      <div class="pwa-guide-item">
+        <strong>2. 重启浏览器重新打开本页</strong>
+        <p class="panel-subtitle">地址栏安全锁恢复正常后，点击本按钮或浏览器地址栏右侧安装图标即可直接安装到桌面/应用启动器。</p>
+      </div>
+    `;
+  } else {
+    pwaInstallStatusDesc.textContent =
+      '已就绪！如果你的浏览器未弹出自动安装框，可直接通过浏览器菜单将 SendAny 安装为独立应用：';
+    pwaInstallSteps.innerHTML = `
+      <div class="pwa-guide-item">
+        <strong>Chrome / Edge 桌面端</strong>
+        <p class="panel-subtitle">点击地址栏右侧的「安装」图标，或点击右上角菜单「投放、保存和分享 → 安装 SendAny」。</p>
+      </div>
+      <div class="pwa-guide-item">
+        <strong>Android / 移动浏览器</strong>
+        <p class="panel-subtitle">点击浏览器右上角菜单，选择「添加到主屏幕 / 安装应用」。</p>
+      </div>
+    `;
+  }
+  pwaInstallDialog.showModal();
+}
+
 btnInstall.addEventListener('click', async () => {
   if (deferredInstallPrompt) {
     await deferredInstallPrompt.prompt();
@@ -569,12 +702,21 @@ btnInstall.addEventListener('click', async () => {
     deferredInstallPrompt = null;
   } else if (isIosSafari) {
     iosInstallDialog.showModal();
+  } else {
+    openSmartInstallDialog();
   }
 });
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => {
+        swReady = true;
+      })
+      .catch(() => {
+        swReady = false;
+      });
   });
 }
 

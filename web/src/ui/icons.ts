@@ -1,11 +1,12 @@
 import type { DeviceType } from '../net/signaling';
+import type { ColorScheme } from './theme';
 
 const AVATAR_PALETTES = [
-  { bg: '#FFE7DF', stroke: '#D84322', cheek: '#FF9278' },
-  { bg: '#E3F0FF', stroke: '#2563EB', cheek: '#93C5FD' },
-  { bg: '#E3F9F1', stroke: '#0D8A66', cheek: '#6EE7B7' },
-  { bg: '#FFF2DA', stroke: '#B45309', cheek: '#FCD34D' },
-  { bg: '#F2E9FF', stroke: '#6D28D9', cheek: '#C4B5FD' },
+  { bg: 'rgb(255 93 58 / 0.14)', stroke: '#e8502c', cheek: '#ff9278' },
+  { bg: 'rgb(37 99 235 / 0.14)', stroke: '#3b82f6', cheek: '#93c5fd' },
+  { bg: 'rgb(13 138 102 / 0.15)', stroke: '#10b981', cheek: '#6ee7b7' },
+  { bg: 'rgb(217 119 6 / 0.15)', stroke: '#f59e0b', cheek: '#fcd34d' },
+  { bg: 'rgb(139 92 246 / 0.15)', stroke: '#8b5cf6', cheek: '#c4b5fd' },
 ];
 
 export function pickAvatarPalette(peerId: string) {
@@ -16,7 +17,7 @@ export function pickAvatarPalette(peerId: string) {
   return AVATAR_PALETTES[sum];
 }
 
-export function renderDeviceMascotSvg(deviceType: DeviceType, peerId: string): string {
+export function renderDeviceMascotSvg(deviceType: DeviceType, peerId: string, size = 36): string {
   const palette = pickAvatarPalette(peerId);
   const face = `
     <circle cx="20" cy="22" r="1.8" fill="#14213D"/>
@@ -27,7 +28,7 @@ export function renderDeviceMascotSvg(deviceType: DeviceType, peerId: string): s
   `;
 
   if (deviceType === 'phone') {
-    return `<svg viewBox="0 0 48 48" width="38" height="38" fill="none" aria-hidden="true">
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
       <rect x="13" y="6" width="22" height="36" rx="6" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="2.4"/>
       <rect x="19" y="9.5" width="10" height="2" rx="1" fill="${palette.stroke}" opacity="0.45"/>
       <circle cx="24" cy="37.5" r="1.6" fill="${palette.stroke}" opacity="0.55"/>
@@ -36,7 +37,7 @@ export function renderDeviceMascotSvg(deviceType: DeviceType, peerId: string): s
   }
 
   if (deviceType === 'tablet') {
-    return `<svg viewBox="0 0 48 48" width="38" height="38" fill="none" aria-hidden="true">
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
       <rect x="9" y="8" width="30" height="32" rx="5.5" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="2.4"/>
       <circle cx="24" cy="36" r="1.5" fill="${palette.stroke}" opacity="0.55"/>
       ${face}
@@ -44,15 +45,14 @@ export function renderDeviceMascotSvg(deviceType: DeviceType, peerId: string): s
   }
 
   if (deviceType === 'desktop') {
-    return `<svg viewBox="0 0 48 48" width="38" height="38" fill="none" aria-hidden="true">
+    return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
       <rect x="7" y="9" width="34" height="24" rx="5" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="2.4"/>
       <path d="M19 33V39M29 33V39M15 39H33" stroke="${palette.stroke}" stroke-width="2.4" stroke-linecap="round"/>
       ${face}
     </svg>`;
   }
 
-  // laptop
-  return `<svg viewBox="0 0 48 48" width="38" height="38" fill="none" aria-hidden="true">
+  return `<svg viewBox="0 0 48 48" width="${size}" height="${size}" fill="none" aria-hidden="true">
     <rect x="10" y="10" width="28" height="20" rx="4.5" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="2.4"/>
     <path d="M6 34C6 32.5 7.2 31.5 8.7 31.5H39.3C40.8 31.5 42 32.5 42 34C42 35.6 40.7 37 39 37H9C7.3 37 6 35.6 6 34Z" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="2.2"/>
     ${face}
@@ -82,5 +82,42 @@ export function renderVerifiedCheckSvg(size = 24): string {
   return `<svg viewBox="0 0 28 28" width="${size}" height="${size}" fill="none" aria-hidden="true">
     <circle cx="14" cy="14" r="12" fill="#0D8A66"/>
     <path d="M8.5 14.2L12.3 18L19.8 10.5" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+export function renderSchemeIconSvg(scheme: ColorScheme): string {
+  if (scheme === 'dark') {
+    // Sun icon to switch back to light
+    return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>`;
+  }
+  // Moon icon to switch to dark
+  return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+  </svg>`;
+}
+
+export function renderSoundIconSvg(enabled: boolean): string {
+  if (enabled) {
+    return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+    <line x1="22" x2="16" y1="9" y2="15"/>
+    <line x1="16" x2="22" y1="9" y2="15"/>
+  </svg>`;
+}
+
+export function renderInstallIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+    <polyline points="7 10 12 15 17 10"/>
+    <line x1="12" x2="12" y1="15" y2="3"/>
   </svg>`;
 }
