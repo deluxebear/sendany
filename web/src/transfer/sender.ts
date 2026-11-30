@@ -549,7 +549,7 @@ export class TransferSender {
         } else if (job.status === 'paused' || job.status === 'cancelled') {
           resolve();
         } else {
-          reject(new Error(`高速直通上传失败 (HTTP ${xhr.status})`));
+          reject(new Error(`高速中转上传失败 (HTTP ${xhr.status})`));
         }
       };
 
@@ -558,7 +558,7 @@ export class TransferSender {
         if (job.status === 'paused' || job.status === 'cancelled') {
           resolve();
         } else {
-          reject(new Error('高速直通网络连接中断'));
+          reject(new Error('高速中转网络连接中断'));
         }
       };
 

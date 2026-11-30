@@ -390,9 +390,9 @@ export class SessionView {
     channelsEl.dataset.active = active.length > 0 ? 'true' : 'false';
     if (channelsEl.dataset.mode !== latestMode) {
       channelsEl.dataset.mode = latestMode;
-      channelsEl.title = isLan ? '局域网高速直通（HTTPS 内核 TCP 流式管道）' : '4 路并发 WebRTC DataChannel';
+      channelsEl.title = isLan ? '局域网高速中转（本机服务 HTTPS 内存零落盘流式管道）' : '4 路并发 WebRTC DataChannel';
       channelsEl.innerHTML = isLan
-        ? '<span class="telemetry-lan-tag">⚡ LAN TCP</span>'
+        ? '<span class="telemetry-lan-tag">⚡ LAN 中转</span>'
         : '<i></i><i></i><i></i><i></i>';
     }
     this.waveform.draw(canvas);
@@ -465,7 +465,7 @@ export class SessionView {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const statusText = this.formatTransferStatusText(t);
-        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速直通' : '🔗 P2P';
+        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
         const metaEl = row.querySelector<HTMLElement>('.transfer-meta');
         if (metaEl) {
           metaEl.textContent = `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
@@ -488,7 +488,7 @@ export class SessionView {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const dirText = t.direction === 'send' ? '发送' : '接收';
-        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速直通' : '🔗 P2P';
+        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
         const statusText = this.formatTransferStatusText(t);
 
         let buttons = '';

@@ -394,7 +394,7 @@ export class TransferReceiver {
           job.status = 'error';
           job.speedBps = 0;
           job.etaSeconds = null;
-          job.errorMessage = '高速直通流传输中断';
+          job.errorMessage = '高速中转流传输中断';
           this.emit(this.snapshot(job));
           return;
         }
@@ -778,7 +778,7 @@ export class TransferReceiver {
         cache: 'no-store',
       });
       if (!resp.ok) {
-        throw new Error(`高速直通流读取失败 (HTTP ${resp.status})`);
+        throw new Error(`高速中转流读取失败 (HTTP ${resp.status})`);
       }
 
       let offset = startOffset;
@@ -836,7 +836,7 @@ export class TransferReceiver {
       }
 
       if (offset < fileMeta.size) {
-        throw new Error(`高速直通流提前中断（${offset}/${fileMeta.size}）`);
+        throw new Error(`高速中转流提前中断（${offset}/${fileMeta.size}）`);
       }
 
       this.chainJob(job, async () => {

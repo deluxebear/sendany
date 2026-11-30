@@ -340,7 +340,7 @@ function showNextIncomingModal(): void {
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
   const senderName = peers.find((p) => p.id === offer.peerId)?.name || '局域网设备';
-  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速直通' : 'WebRTC 点对点直传';
+  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速中转（本机内存零落盘）' : '纯 WebRTC 点对点直连';
   incomingDesc.textContent = `${senderName} 想通过${viaLabel}向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
 
   selectedPeerId = offer.peerId;
@@ -642,10 +642,10 @@ function syncTransportModeButton(): void {
   const iconEl = btnTransportMode.querySelector('.transport-pill-icon');
   const labelEl = btnTransportMode.querySelector('.transport-pill-label');
   if (iconEl) iconEl.textContent = isLan ? '⚡' : '🔗';
-  if (labelEl) labelEl.textContent = isLan ? '高速直通' : '纯 P2P';
+  if (labelEl) labelEl.textContent = isLan ? '高速中转' : '纯 P2P';
   btnTransportMode.title = isLan
-    ? '当前：局域网高速直通（HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
-    : '当前：纯 WebRTC P2P（文件不经服务端管道）· 点击切换为局域网高速直通';
+    ? '当前：局域网高速中转（本机服务 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
+    : '当前：纯 WebRTC P2P（文件不经本机服务）· 点击切换为局域网高速中转';
 }
 
 syncAppearanceControls();
@@ -659,7 +659,7 @@ btnTransportMode.addEventListener('click', () => {
   sound.playThemeSwitch();
   void toast.show(
     transportMode === 'lan-stream'
-      ? '已切换为「⚡ 局域网高速直通」（HTTPS 内存零落盘满速管道）'
+      ? '已切换为「⚡ 局域网高速中转」（本机内存零落盘满速管道）'
       : '已切换为「🔗 纯 WebRTC P2P」（文件不经过本地服务）',
     'info',
     2800,
