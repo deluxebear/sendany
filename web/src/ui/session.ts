@@ -1,9 +1,11 @@
 import type { PeerConnectionSnapshot } from '../net/rtc';
 import { DEVICE_TYPE_LABELS, type PeerInfo } from '../net/signaling';
 import {
+  collectFromClipboardData,
   collectFromDataTransfer,
   collectFromFileList,
   type CollectedSelection,
+  type OutgoingFileItem,
 } from '../transfer/folder-reader';
 import {
   formatBytes,
@@ -58,6 +60,7 @@ export class SessionView {
   private celebratedIds = new Set<string>();
   private renderedStructurePeerId: string | null = null;
   private readonly waveform = new ThroughputWaveform();
+  private pendingAttachments: Array<{ item: OutgoingFileItem; previewUrl: string | null }> = [];
 
   constructor(
     private readonly container: HTMLElement,
@@ -66,6 +69,24 @@ export class SessionView {
 
   get currentPeerId(): string | null {
     return this.activePeer?.id ?? null;
+  }
+
+  stagePastedFiles(selection: CollectedSelection): void {
+    if (!this.activePeer || selection.files.length === 0) return;
+    for (const item of selection.files) {
+      const previewUrl = item.mime.startsWith('image/') ? URL.createObjectURL(item.file) : null;
+      this.pendingAttachments.push({ item, previewUrl });
+    }
+    this.renderPendingAttachments();
+    this.container.querySelector<HTMLTextAreaElement>('#chat-input')?.focus();
+  }
+
+  private clearPendingAttachments(): void {
+    for (const att of this.pendingAttachments) {
+      if (att.previewUrl) URL.revokeObjectURL(att.previewUrl);
+    }
+    this.pendingAttachments = [];
+    this.renderPendingAttachments();
   }
 
   setAppearance(theme: ThemeStyle, scheme: ColorScheme): void {
@@ -87,6 +108,7 @@ export class SessionView {
 
     if (!peer) {
       this.renderedStructurePeerId = null;
+      this.clearPendingAttachments();
       this.waveform.reset();
       this.renderPlaceholder();
       return;
@@ -94,6 +116,7 @@ export class SessionView {
 
     if (peerChanged) {
       this.renderedStructurePeerId = peer.id;
+      this.clearPendingAttachments();
       this.waveform.reset();
       this.renderFullSession();
     } else {
@@ -161,16 +184,19 @@ export class SessionView {
           <div class="chat-feed" id="chat-feed"></div>
         </div>
 
-        <form class="chat-composer" id="chat-form">
-          <label for="chat-input" class="visually-hidden">输入要发送的文本消息</label>
-          <textarea
-            id="chat-input"
-            class="chat-textarea"
-            rows="1"
-            placeholder="输入消息（Enter 发送）"
-          ></textarea>
-          <button type="submit" class="btn btn-primary" id="chat-send-btn">发送</button>
-        </form>
+        <div class="composer-shell">
+          <div class="composer-attachments" id="composer-attachments" hidden></div>
+          <form class="chat-composer" id="chat-form">
+            <label for="chat-input" class="visually-hidden">输入要发送的文本消息</label>
+            <textarea
+              id="chat-input"
+              class="chat-textarea"
+              rows="1"
+              placeholder="输入消息，或 Ctrl+V 粘贴图片/文件（Enter 发送）"
+            ></textarea>
+            <button type="submit" class="btn btn-primary" id="chat-send-btn">发送</button>
+          </form>
+        </div>
       </div>
     `;
 
@@ -245,25 +271,88 @@ export class SessionView {
       }
     });
 
+    chatInput.addEventListener('paste', (event) => {
+      const selection = collectFromClipboardData(event.clipboardData);
+      if (selection.files.length > 0) {
+        event.preventDefault();
+        this.stagePastedFiles(selection);
+      }
+    });
+
     chatForm.addEventListener('submit', (event) => {
       event.preventDefault();
       if (!this.activePeer) return;
       const text = chatInput.value.trim();
-      if (!text) return;
-      this.callbacks.onSendText(this.activePeer.id, text);
-      launchPaperPlane(
-        sendBtn,
+      const hasFiles = this.pendingAttachments.length > 0;
+      if (!text && !hasFiles) return;
+
+      const targetEl =
         this.callbacks.getPeerTargetElement(this.activePeer.id) ??
-          this.container.querySelector('.session-peer-avatar'),
-      );
-      chatInput.value = '';
-      chatInput.style.height = 'auto';
+        this.container.querySelector('.session-peer-avatar');
+
+      if (hasFiles) {
+        const files = this.pendingAttachments.map((a) => a.item);
+        this.clearPendingAttachments();
+        this.callbacks.onSendSelection(
+          this.activePeer.id,
+          { files, isFolder: false },
+          sendBtn,
+        );
+        launchWingedParcel(sendBtn, targetEl);
+      }
+
+      if (text) {
+        this.callbacks.onSendText(this.activePeer.id, text);
+        launchPaperPlane(sendBtn, targetEl);
+        chatInput.value = '';
+        chatInput.style.height = 'auto';
+      }
     });
 
     this.updateHeaderStatus();
     this.updateTelemetryBar();
+    this.renderPendingAttachments();
     this.renderTransfers();
     this.renderMessages();
+  }
+
+  private renderPendingAttachments(): void {
+    const tray = this.container.querySelector<HTMLElement>('#composer-attachments');
+    if (!tray) return;
+
+    if (this.pendingAttachments.length === 0) {
+      tray.hidden = true;
+      tray.innerHTML = '';
+      return;
+    }
+
+    tray.hidden = false;
+    tray.innerHTML = this.pendingAttachments
+      .map((att, idx) => {
+        const thumb = att.previewUrl
+          ? `<img class="att-thumb" src="${att.previewUrl}" alt="" />`
+          : `<span class="att-file-badge" aria-hidden="true">📄</span>`;
+        return `
+          <div class="att-chip">
+            ${thumb}
+            <div class="att-meta">
+              <span class="att-name">${escapeHtml(att.item.name)}</span>
+              <span class="att-size tabular">${formatBytes(att.item.size)}</span>
+            </div>
+            <button type="button" class="att-remove-btn" data-remove-att="${idx}" aria-label="移除 ${escapeHtml(att.item.name)}">×</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    tray.querySelectorAll<HTMLButtonElement>('[data-remove-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.removeAtt);
+        const removed = this.pendingAttachments.splice(idx, 1);
+        if (removed[0]?.previewUrl) URL.revokeObjectURL(removed[0].previewUrl);
+        this.renderPendingAttachments();
+      });
+    });
   }
 
   private updateTelemetryBar(): void {

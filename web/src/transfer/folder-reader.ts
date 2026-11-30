@@ -177,3 +177,115 @@ export async function collectFromDataTransfer(dataTransfer: DataTransfer): Promi
     rootName: directoryCount === 1 ? rootName : directoryCount > 1 ? 'SendAny-Folder' : undefined,
   };
 }
+
+const GENERIC_CLIPBOARD_NAMES = new Set([
+  '',
+  'image.png',
+  'image.jpg',
+  'image.jpeg',
+  'image.webp',
+  'image.gif',
+  'image.bmp',
+  'image.avif',
+  'blob',
+]);
+
+function extFromMime(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes('png')) return 'png';
+  if (lower.includes('jpeg') || lower.includes('jpg')) return 'jpg';
+  if (lower.includes('webp')) return 'webp';
+  if (lower.includes('gif')) return 'gif';
+  if (lower.includes('svg')) return 'svg';
+  if (lower.includes('avif')) return 'avif';
+  if (lower.includes('bmp')) return 'bmp';
+  if (lower.includes('pdf')) return 'pdf';
+  if (lower.includes('json')) return 'json';
+  return 'bin';
+}
+
+function formatStamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+function normalizeClipboardFiles(rawFiles: File[]): File[] {
+  const stamp = formatStamp(new Date());
+  const usedNames = new Set<string>();
+  let genericSeq = 0;
+
+  return rawFiles.map((file) => {
+    const trimmed = (file.name || '').trim();
+    const isGeneric = GENERIC_CLIPBOARD_NAMES.has(trimmed.toLowerCase());
+    let finalName = trimmed;
+
+    if (isGeneric) {
+      genericSeq++;
+      const ext = trimmed.includes('.')
+        ? trimmed.split('.').pop()!.toLowerCase()
+        : extFromMime(file.type || '');
+      const prefix = (file.type || '').startsWith('image/') ? 'pasted-image' : 'pasted-file';
+      finalName = genericSeq === 1 ? `${prefix}-${stamp}.${ext}` : `${prefix}-${stamp}-${genericSeq}.${ext}`;
+    }
+
+    // Ensure uniqueness within a single paste batch
+    if (usedNames.has(finalName)) {
+      const dotIdx = finalName.lastIndexOf('.');
+      const stem = dotIdx > 0 ? finalName.slice(0, dotIdx) : finalName;
+      const ext = dotIdx > 0 ? finalName.slice(dotIdx) : '';
+      let n = 2;
+      while (usedNames.has(`${stem}-${n}${ext}`)) n++;
+      finalName = `${stem}-${n}${ext}`;
+    }
+    usedNames.add(finalName);
+
+    if (finalName === file.name) {
+      return file;
+    }
+    return new File([file], finalName, {
+      type: file.type || 'application/octet-stream',
+      lastModified: file.lastModified || Date.now(),
+    });
+  });
+}
+
+export function collectFromClipboardData(clipboardData: DataTransfer | null): CollectedSelection {
+  if (!clipboardData) {
+    return { files: [], isFolder: false };
+  }
+
+  const fromItems: File[] = [];
+  for (const item of Array.from(clipboardData.items || [])) {
+    if (item.kind !== 'file') continue;
+    const f = item.getAsFile();
+    if (f) fromItems.push(f);
+  }
+
+  const rawFiles = fromItems.length > 0 ? fromItems : Array.from(clipboardData.files || []);
+  if (rawFiles.length === 0) {
+    return { files: [], isFolder: false };
+  }
+
+  return collectFromFileList(normalizeClipboardFiles(rawFiles));
+}
+
+export async function collectFromClipboardApi(): Promise<CollectedSelection> {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+    return { files: [], isFolder: false };
+  }
+  const items = await navigator.clipboard.read();
+  const files: File[] = [];
+  for (const clipItem of items) {
+    const fileType =
+      clipItem.types.find((t) => t.startsWith('image/')) ??
+      clipItem.types.find((t) => t !== 'text/plain' && t !== 'text/html' && t !== 'text/rtf');
+    if (!fileType) continue;
+    const blob = await clipItem.getType(fileType);
+    const ext = extFromMime(fileType);
+    files.push(new File([blob], `image.${ext}`, { type: fileType, lastModified: Date.now() }));
+  }
+  if (files.length === 0) {
+    return { files: [], isFolder: false };
+  }
+  return collectFromFileList(normalizeClipboardFiles(files));
+}

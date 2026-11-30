@@ -11,7 +11,7 @@ import {
   type PeerInfo,
   type ServerConfig,
 } from './net/signaling';
-import type { CollectedSelection } from './transfer/folder-reader';
+import { collectFromClipboardData, type CollectedSelection } from './transfer/folder-reader';
 import { formatBytes, type ControlMessage, type TransferProgressSnapshot } from './transfer/protocol';
 import { TransferReceiver } from './transfer/receiver';
 import { TransferSender, type PeerTransport } from './transfer/sender';
@@ -139,6 +139,12 @@ const rtc = new RtcManager(signaling, {
 });
 
 const queuedSelections = new Map<string, CollectedSelection[]>();
+let armedClipboardSelection: CollectedSelection | null = null;
+
+function clearArmedClipboard(): void {
+  armedClipboardSelection = null;
+  lobbyView.setArmedClipboard(null);
+}
 
 function flushQueuedSends(peerId: string): void {
   const transport = rtc.getTransport(peerId);
@@ -153,6 +159,14 @@ function flushQueuedSends(peerId: string): void {
 
 const lobbyView = new LobbyView(lobbyPanel, {
   onSelectPeer: (peerId) => {
+    if (armedClipboardSelection) {
+      const pending = armedClipboardSelection;
+      clearArmedClipboard();
+      sound.playLaunch(themeManager.getTheme());
+      lobbyView.emitBeamToPeer(peerId, lobbyView.getPeerCardElement(peerId));
+      sendSelectionToPeer(peerId, pending);
+      return;
+    }
     sound.playSelect(themeManager.getTheme());
     selectedPeerId = peerId;
     appShell.dataset.sessionOpen = 'true';
@@ -162,6 +176,7 @@ const lobbyView = new LobbyView(lobbyPanel, {
     refreshSessionView();
   },
   onDropFilesOnPeer: (peerId, selection, targetEl) => {
+    clearArmedClipboard();
     sound.playLaunch(themeManager.getTheme());
     lobbyView.emitBeamToPeer(peerId, targetEl);
     sendSelectionToPeer(peerId, selection);
@@ -170,6 +185,7 @@ const lobbyView = new LobbyView(lobbyPanel, {
   onLeaveRoom: () => switchRoom('lobby'),
   onClickSelf: () => openRenameModal(),
   onHoverPeer: () => sound.playHoverLock(themeManager.getTheme()),
+  onCancelArmedClipboard: () => clearArmedClipboard(),
 });
 
 const sessionView = new SessionView(sessionPanel, {
@@ -382,6 +398,7 @@ function switchRoom(room: string): void {
   if (!normalized || normalized === currentRoom) return;
   currentRoom = normalized;
   localStorage.setItem(STORAGE_ROOM_KEY, currentRoom);
+  clearArmedClipboard();
   rtc.closeAll();
   selectedPeerId = null;
   appShell.dataset.sessionOpen = 'false';
@@ -719,6 +736,69 @@ if ('serviceWorker' in navigator) {
       });
   });
 }
+
+window.addEventListener('paste', (event) => {
+  if (event.defaultPrevented) return;
+  const targetEl = event.target instanceof Element ? event.target : null;
+  if (targetEl?.closest('dialog') || targetEl?.id === 'chat-input') {
+    return;
+  }
+
+  const selection = collectFromClipboardData(event.clipboardData);
+  if (selection.files.length === 0) return;
+  event.preventDefault();
+
+  const label =
+    selection.files.length === 1
+      ? selection.files[0].name
+      : `${selection.files[0].name} 等 ${selection.files.length} 个文件`;
+
+  // 1. Direct paste onto hovered or keyboard-focused peer node
+  const hoveredPeerId = lobbyView.getHoveredOrFocusedPeerId();
+  if (hoveredPeerId) {
+    clearArmedClipboard();
+    const peerName = peers.find((p) => p.id === hoveredPeerId)?.name || '对方设备';
+    sound.playLaunch(themeManager.getTheme());
+    lobbyView.emitBeamToPeer(hoveredPeerId, lobbyView.getPeerCardElement(hoveredPeerId));
+    sendSelectionToPeer(hoveredPeerId, selection);
+    void toast.show(`已将 ${label} 发往 ${peerName}`, 'success', 2600);
+    return;
+  }
+
+  // 2. If a session dock is open, stage directly into its message composer tray
+  if (selectedPeerId && appShell.dataset.sessionOpen === 'true') {
+    sessionView.stagePastedFiles(selection);
+    void toast.show('已将粘贴的文件添加到发送栏，按 Enter 立即发送', 'info', 2600);
+    return;
+  }
+
+  // 3. Single peer online: send straight away
+  if (peers.length === 1) {
+    const onlyPeer = peers[0];
+    clearArmedClipboard();
+    sound.playLaunch(themeManager.getTheme());
+    lobbyView.emitBeamToPeer(onlyPeer.id, lobbyView.getPeerCardElement(onlyPeer.id));
+    sendSelectionToPeer(onlyPeer.id, selection);
+    void toast.show(`已将 ${label} 发往 ${onlyPeer.name}`, 'success', 2600);
+    return;
+  }
+
+  // 4. Multiple peers online: arm clipboard selection so user clicks any target node to fire
+  if (peers.length > 1) {
+    armedClipboardSelection = selection;
+    lobbyView.setArmedClipboard(selection);
+    sound.playSelect(themeManager.getTheme());
+    return;
+  }
+
+  void toast.show('当前暂无其他在线终端，等对方上线后再粘贴发送', 'warn', 2800);
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && armedClipboardSelection) {
+    clearArmedClipboard();
+  }
+});
 
 // Bootstrap
 async function bootstrap(): Promise<void> {

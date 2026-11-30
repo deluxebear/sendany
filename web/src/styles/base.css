@@ -290,8 +290,8 @@ dialog::backdrop {
 }
 
 .toast-item {
-  position: relative;
-  inset: auto;
+  position: fixed;
+  inset: auto 1rem 1rem auto;
   margin: 0;
   pointer-events: auto;
   max-width: min(23rem, calc(100vw - 2rem));
@@ -349,6 +349,7 @@ dialog::backdrop {
   }
 
   .toast-item {
+    inset: auto 0.75rem calc(0.75rem + env(safe-area-inset-bottom)) 0.75rem;
     max-width: 100%;
   }
 }

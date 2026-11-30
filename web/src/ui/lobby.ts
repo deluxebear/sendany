@@ -1,7 +1,7 @@
 import type { PeerConnectionSnapshot } from '../net/rtc';
 import { DEVICE_TYPE_LABELS, type DeviceType, type PeerInfo } from '../net/signaling';
 import { collectFromDataTransfer, type CollectedSelection } from '../transfer/folder-reader';
-import type { TransferProgressSnapshot } from '../transfer/protocol';
+import { formatBytes, type TransferProgressSnapshot } from '../transfer/protocol';
 import { pickAvatarPalette, renderDeviceMascotSvg } from './icons';
 import { StageCanvasEngine } from './stage-canvas';
 import type { ColorScheme, ThemeStyle } from './theme';
@@ -13,6 +13,7 @@ export interface LobbyCallbacks {
   onLeaveRoom: () => void;
   onClickSelf: () => void;
   onHoverPeer?: (peerId: string) => void;
+  onCancelArmedClipboard?: () => void;
 }
 
 export class LobbyView {
@@ -33,10 +34,12 @@ export class LobbyView {
   private roomBannerSlot!: HTMLElement;
   private nodesLayerEl!: HTMLElement;
   private emptySlotEl!: HTMLElement;
+  private armedSlotEl!: HTMLElement;
   private patchSvgEl!: SVGSVGElement;
   private stageCanvas!: StageCanvasEngine;
   private resizeObserver: ResizeObserver | null = null;
   private hoveredPeerId: string | null = null;
+  private armedPreviewUrl: string | null = null;
   private dragDepth = 0;
 
   constructor(
@@ -95,6 +98,65 @@ export class LobbyView {
     return this.nodesLayerEl.querySelector<HTMLElement>(`.peer-card[data-peer-id="${CSS.escape(peerId)}"]`);
   }
 
+  getHoveredOrFocusedPeerId(): string | null {
+    const hovered = this.nodesLayerEl.querySelector<HTMLElement>('.peer-card:hover');
+    if (hovered?.dataset.peerId && this.peers.some((p) => p.id === hovered.dataset.peerId)) {
+      return hovered.dataset.peerId;
+    }
+    const focused = document.activeElement?.closest<HTMLElement>('.peer-card[data-peer-id]');
+    const focusedId = focused?.dataset.peerId ?? null;
+    if (focusedId && this.peers.some((p) => p.id === focusedId)) {
+      return focusedId;
+    }
+    return null;
+  }
+
+  setArmedClipboard(selection: CollectedSelection | null): void {
+    if (this.armedPreviewUrl) {
+      URL.revokeObjectURL(this.armedPreviewUrl);
+      this.armedPreviewUrl = null;
+    }
+
+    if (!selection || selection.files.length === 0) {
+      delete this.stageEl.dataset.pasteArmed;
+      this.armedSlotEl.hidden = true;
+      this.armedSlotEl.innerHTML = '';
+      return;
+    }
+
+    this.stageEl.dataset.pasteArmed = 'true';
+    const first = selection.files[0];
+    const totalBytes = selection.files.reduce((sum, f) => sum + f.size, 0);
+    const title =
+      selection.files.length === 1
+        ? first.name
+        : `${first.name} 等 ${selection.files.length} 个文件`;
+
+    if (first.mime.startsWith('image/')) {
+      this.armedPreviewUrl = URL.createObjectURL(first.file);
+    }
+
+    const thumb = this.armedPreviewUrl
+      ? `<img class="armed-thumb" src="${this.armedPreviewUrl}" alt="" />`
+      : `<span class="armed-badge" aria-hidden="true">📋</span>`;
+
+    this.armedSlotEl.hidden = false;
+    this.armedSlotEl.innerHTML = `
+      <div class="clipboard-armed-banner" role="status">
+        ${thumb}
+        <div class="armed-meta">
+          <div class="armed-title">已读取剪贴板：${escapeHtml(title)}</div>
+          <div class="panel-subtitle tabular">${formatBytes(totalBytes)} · 点击任意对方终端立即直传</div>
+        </div>
+        <button type="button" class="btn btn-ghost" id="btn-cancel-armed-paste">取消</button>
+      </div>
+    `;
+
+    this.armedSlotEl.querySelector('#btn-cancel-armed-paste')?.addEventListener('click', () => {
+      this.callbacks.onCancelArmedClipboard?.();
+    });
+  }
+
   emitBeamToPeer(peerId: string, fromEl?: HTMLElement | null): void {
     const stageRect = this.stageEl.getBoundingClientRect();
     const peerEl = this.getPeerCardElement(peerId);
@@ -137,10 +199,11 @@ export class LobbyView {
       <div class="radar-stage" id="radar-stage">
         <canvas class="stage-canvas" id="stage-canvas" aria-hidden="true"></canvas>
         <svg class="patch-cable-layer" id="patch-cable-layer" aria-hidden="true"></svg>
+        <div class="clipboard-armed-slot" id="clipboard-armed-slot" hidden></div>
         <div class="spatial-nodes" id="spatial-nodes"></div>
         <div class="empty-radar-slot" id="empty-radar-slot"></div>
         <div class="radar-footer-tip">
-          <span>拖入文件即可磁力吸附到任意设备发送</span>
+          <span>拖入文件或悬停终端按 Ctrl+V 粘贴文件/图片直传</span>
           <span>端到端 DTLS 4 通道直连</span>
         </div>
       </div>
@@ -149,6 +212,7 @@ export class LobbyView {
     this.hudHeaderEl = this.container.querySelector('#stage-hud-header')!;
     this.roomBannerSlot = this.container.querySelector('#room-banner-slot')!;
     this.stageEl = this.container.querySelector('#radar-stage')!;
+    this.armedSlotEl = this.container.querySelector('#clipboard-armed-slot')!;
     this.nodesLayerEl = this.container.querySelector('#spatial-nodes')!;
     this.emptySlotEl = this.container.querySelector('#empty-radar-slot')!;
     this.patchSvgEl = this.container.querySelector('#patch-cable-layer')!;

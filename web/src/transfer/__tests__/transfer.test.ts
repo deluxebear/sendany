@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
 import { StreamingStoreZipWriter } from '../store-zip';
-import { sanitizeRelativePath } from '../folder-reader';
+import { sanitizeRelativePath, collectFromClipboardData } from '../folder-reader';
 import {
   ControlChunkAssembler,
   decodeFileChunkFrame,
@@ -160,5 +160,39 @@ describe('StreamingStoreZipWriter', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('collectFromClipboardData', () => {
+  it('renames generic clipboard images cleanly, preserves real filenames, and avoids items+files duplicates', () => {
+    const img1 = new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' });
+    const img2 = new File([new Uint8Array([4, 5])], 'image.png', { type: 'image/png' });
+    const doc = new File([new Uint8Array([6, 7, 8, 9])], 'report-2026.pdf', {
+      type: 'application/pdf',
+    });
+
+    const mockClipboard = {
+      items: [
+        { kind: 'string', getAsFile: () => null },
+        { kind: 'file', getAsFile: () => img1 },
+        { kind: 'file', getAsFile: () => img2 },
+        { kind: 'file', getAsFile: () => doc },
+      ],
+      files: [img1, img2, doc],
+    } as unknown as DataTransfer;
+
+    const result = collectFromClipboardData(mockClipboard);
+    expect(result.isFolder).toBe(false);
+    expect(result.files).toHaveLength(3);
+    expect(result.files[0].name).toMatch(/^pasted-image-\d{8}-\d{6}\.png$/);
+    expect(result.files[1].name).toMatch(/^pasted-image-\d{8}-\d{6}-2\.png$/);
+    expect(result.files[2].name).toBe('report-2026.pdf');
+
+    const textOnly = {
+      items: [{ kind: 'string', getAsFile: () => null }],
+      files: [],
+    } as unknown as DataTransfer;
+    expect(collectFromClipboardData(textOnly).files).toHaveLength(0);
+    expect(collectFromClipboardData(null).files).toHaveLength(0);
   });
 });
