@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod http_server;
 mod network;
+mod relay;
 mod signaling;
 mod tls;
 
@@ -73,6 +74,7 @@ async fn main() -> Result<()> {
 
     let state = AppState {
         signaling: signaling::SignalingState::new(),
+        relay: relay::RelayState::new(),
         auth: auth::AuthState::new(cli.password.clone(), tls_enabled),
         ice_servers,
         https_url: https_url.clone(),
@@ -185,9 +187,9 @@ fn print_startup_banner(
     println!(
         "  网络模式   : {}",
         if has_stun {
-            "局域网直连 + 自定义 STUN（不经服务器中转文件）"
+            "局域网高速直通（HTTPS 内存零落盘流式管道）+ WebRTC P2P（含自定义 STUN）"
         } else {
-            "纯离线局域网直连（无外部 STUN，不经服务器中转文件）"
+            "局域网高速直通（HTTPS 内存零落盘流式管道）+ 纯 WebRTC P2P 可切换"
         }
     );
 
@@ -267,6 +269,7 @@ mod tests {
         let bundle = tls::ensure_local_tls(&temp, &[Ipv4Addr::new(127, 0, 0, 1)], &[]).unwrap();
         let state = AppState {
             signaling: signaling::SignalingState::new(),
+            relay: relay::RelayState::new(),
             auth: auth::AuthState::new(Some("lanpass".into()), true),
             ice_servers: vec![],
             https_url: "https://127.0.0.1:8443".into(),
@@ -293,6 +296,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ws_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // /api/relay/* rejects unauthenticated request with 401
+        let relay_unauth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/relay/token_0123456789abcdef")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(relay_unauth.status(), StatusCode::UNAUTHORIZED);
 
         // /ca.crt serves PEM certificate
         let ca_resp = app
@@ -323,6 +339,7 @@ mod tests {
     async fn signaling_isolates_rooms_and_caps_frame_size() {
         let state = AppState {
             signaling: signaling::SignalingState::new(),
+            relay: relay::RelayState::new(),
             auth: auth::AuthState::new(None, false),
             ice_servers: vec![],
             https_url: "http://127.0.0.1:0".into(),
@@ -417,5 +434,103 @@ mod tests {
             }
         }
         assert!(b_saw_evict, "Room peer must receive peer_left for evicted duplicate clientId");
+    }
+
+    #[tokio::test]
+    async fn relay_streams_put_get_and_detects_truncation() {
+        let state = AppState {
+            signaling: signaling::SignalingState::new(),
+            relay: relay::RelayState::new(),
+            auth: auth::AuthState::new(None, false),
+            ice_servers: vec![],
+            https_url: "http://127.0.0.1:0".into(),
+            http_url: None,
+            tls_enabled: false,
+            ca_cert_pem: None,
+            https_port: 0,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = build_main_router(state);
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        // 1. 4 MiB streaming PUT + GET (GET starts first to test rendezvous wait + Attachment headers)
+        let payload: Vec<u8> = (0..(4 * 1024 * 1024))
+            .map(|i| ((i * 31 + 7) % 251) as u8)
+            .collect();
+        let token1 = "relay_test_token_0001_4mib";
+        let get_url = format!("{base}/api/relay/{token1}?download=1&name=%E6%B5%8B%E8%AF%95.bin&size={}", payload.len());
+        let put_url = format!("{base}/api/relay/{token1}");
+
+        let get_fut = client.get(&get_url).send();
+        let payload_clone = payload.clone();
+        let put_fut = async {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            client.put(&put_url).body(payload_clone).send().await
+        };
+
+        let (get_res, put_res) = tokio::join!(get_fut, put_fut);
+        let get_resp = get_res.unwrap();
+        assert_eq!(get_resp.status(), reqwest::StatusCode::OK);
+        let disp = get_resp
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(disp.contains("attachment;"));
+        assert!(disp.contains("filename*=UTF-8''%E6%B5%8B%E8%AF%95.bin"));
+
+        let received = get_resp.bytes().await.unwrap();
+        assert_eq!(received.len(), payload.len());
+        assert_eq!(received.as_ref(), payload.as_slice());
+
+        let put_resp = put_res.unwrap();
+        assert_eq!(put_resp.status(), reqwest::StatusCode::OK);
+
+        let prog: serde_json::Value = client
+            .get(format!("{base}/api/relay/{token1}/progress"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(prog["found"], true);
+        assert_eq!(prog["deliveredBytes"], payload.len() as u64);
+        assert_eq!(prog["done"], true);
+        assert_eq!(prog["failed"], false);
+
+        // 2. 0-byte file succeeds cleanly
+        let token_zero = "relay_test_token_0002_zero";
+        let (zero_put, zero_get) = tokio::join!(
+            client.put(format!("{base}/api/relay/{token_zero}")).body(Vec::<u8>::new()).send(),
+            client.get(format!("{base}/api/relay/{token_zero}")).send(),
+        );
+        assert_eq!(zero_put.unwrap().status(), reqwest::StatusCode::OK);
+        let zero_get_resp = zero_get.unwrap();
+        assert_eq!(zero_get_resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(zero_get_resp.bytes().await.unwrap().len(), 0);
+
+        // 3. Truncated upload (Content-Length mismatch via raw relay handler) marks failed and aborts GET stream
+        let relay = relay::RelayState::new();
+        let bad_token = "relay_test_token_0003_trunc";
+        let relay_put = relay.clone();
+        let relay_get = relay.clone();
+        let (bad_put_res, bad_get_res) = tokio::join!(
+            relay_put.handle_upload(bad_token.into(), Some(1024), Body::from(vec![1u8; 64])),
+            relay_get.handle_download(bad_token.into(), relay::DownloadQuery { download: false, name: None, size: Some(1024) }),
+        );
+        assert_eq!(bad_put_res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(bad_get_res.status(), StatusCode::OK);
+        let streamed = axum::body::to_bytes(bad_get_res.into_body(), usize::MAX).await;
+        assert!(streamed.is_err(), "Truncated upload must abort the GET body stream");
     }
 }

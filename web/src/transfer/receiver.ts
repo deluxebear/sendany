@@ -1,9 +1,12 @@
 import {
+  SlidingSpeedMeter,
   decodeFileChunkFrame,
   type ControlMessage,
   type DecodedChunkFrame,
   type OfferFileMeta,
+  type RelayReceiveMode,
   type TransferProgressSnapshot,
+  type TransportMode,
 } from './protocol';
 import {
   TRANSFER_BLOCK_SIZE,
@@ -12,7 +15,12 @@ import {
 } from './sha256';
 import type { PeerTransport } from './sender';
 
-type DiskSinkKind = 'fsa-file' | 'fsa-dir' | 'opfs-file' | 'opfs-zip' | 'blob';
+type DiskSinkKind = 'fsa-file' | 'fsa-dir' | 'opfs-file' | 'opfs-zip' | 'blob' | 'relay-native';
+
+function isAppleSafariBrowser(): boolean {
+  const ua = navigator.userAgent;
+  return /safari/i.test(ua) && !/chrome|crios|chromium|edg|edgios|firefox|fxios/i.test(ua);
+}
 
 interface FileSystemWritableLike {
   write(data: { type: 'write'; position: number; data: Uint8Array } | Uint8Array): Promise<void>;
@@ -42,6 +50,13 @@ interface IncomingTransferJob {
   transferId: string;
   transferTag: number;
   transport: PeerTransport;
+  transportMode: TransportMode;
+  relayMode: RelayReceiveMode;
+  streamNonce: string;
+  relayAbort: AbortController | null;
+  nativePollTimer: number | null;
+  activeRelayToken: string | null;
+  relayStreamEofFiles: Set<number>;
   isFolder: boolean;
   rootName?: string;
   files: OfferFileMeta[];
@@ -64,13 +79,16 @@ interface IncomingTransferJob {
   nextContiguousBlock: number;
   contiguousFlushedBytes: number;
   lastAckedOffset: number;
+  lastAckedTotalBytes: number;
+  lastAckSentAt: number;
   bytesReceivedForCurrentFile: number;
   completedPriorBytes: number;
   verifiedCount: number;
   speedBps: number;
   etaSeconds: number | null;
-  lastSpeedTickAt: number;
-  lastSpeedBytes: number;
+  speedMeter: SlidingSpeedMeter;
+  telemetryTimer: number | null;
+  fsaWriteBatch: Array<{ blockIndex: number; blockStart: number; data: Uint8Array<ArrayBuffer> }>;
   pendingChain: Promise<void>;
   pendingFileDoneByIndex: Map<number, string>;
   pendingFutureFileChunks: Map<number, ArrayBuffer[]>;
@@ -81,7 +99,9 @@ interface IncomingTransferJob {
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
-const ACK_INTERVAL_BYTES = 4 * 1024 * 1024; // 4 MiB
+const ACK_INTERVAL_BYTES = 1 * 1024 * 1024; // 1 MiB
+const ACK_INTERVAL_MS = 250;
+const FSA_COALESCE_BLOCKS = 4; // Coalesce up to 8 MiB per FileSystemWritable IPC call
 
 class DiskWorkerClient {
   private worker: Worker | null = null;
@@ -182,9 +202,52 @@ export class TransferReceiver {
       showDirectoryPicker?: (opts: Record<string, unknown>) => Promise<FileSystemDirectoryHandleLike>;
     };
 
+    const hasFsaFile = typeof w.showSaveFilePicker === 'function';
+    const useNativeRelay =
+      job.transportMode === 'lan-stream' &&
+      !job.isFolder &&
+      job.files.length === 1 &&
+      !hasFsaFile &&
+      (isAppleSafariBrowser() || job.files[0].size > 128 * 1024 * 1024);
+
+    if (useNativeRelay) {
+      const file = job.files[0];
+      job.sinkKind = 'relay-native';
+      job.relayMode = 'native';
+      job.streamNonce = crypto.randomUUID();
+      const token = `${job.streamNonce}_0_0`;
+      job.activeRelayToken = token;
+      job.status = 'transferring';
+      job.speedMeter.reset(0);
+      this.startTelemetry(job);
+
+      job.transport.sendControl({
+        type: 'accept',
+        transferId,
+        startFileIndex: 0,
+        startOffset: 0,
+        transportMode: 'lan-stream',
+        streamNonce: job.streamNonce,
+        relayMode: 'native',
+      });
+
+      const downloadUrl = `/api/relay/${encodeURIComponent(token)}?download=1&name=${encodeURIComponent(file.name)}&size=${file.size}`;
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = file.name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      this.startNativeRelayPoller(job, token, 0);
+      this.emit(this.snapshot(job));
+      return;
+    }
+
     try {
-      if (!job.isFolder && job.files.length === 1 && typeof w.showSaveFilePicker === 'function') {
-        const handle = await w.showSaveFilePicker({ suggestedName: job.files[0].name });
+      if (!job.isFolder && job.files.length === 1 && hasFsaFile) {
+        const handle = await w.showSaveFilePicker!({ suggestedName: job.files[0].name });
         job.sinkKind = 'fsa-file';
         job.fsaSingleFileHandle = handle;
       } else if (
@@ -246,22 +309,127 @@ export class TransferReceiver {
     }
 
     job.status = 'transferring';
-    job.lastSpeedTickAt = performance.now();
-    job.lastSpeedBytes = 0;
+    job.speedMeter.reset(0);
+    this.startTelemetry(job);
 
-    job.transport.sendControl({
-      type: 'accept',
-      transferId,
-      startFileIndex: 0,
-      startOffset: 0,
-    });
+    if (job.transportMode === 'lan-stream') {
+      job.relayMode = 'fetch';
+      job.streamNonce = crypto.randomUUID();
+      job.transport.sendControl({
+        type: 'accept',
+        transferId,
+        startFileIndex: 0,
+        startOffset: 0,
+        transportMode: 'lan-stream',
+        streamNonce: job.streamNonce,
+        relayMode: 'fetch',
+      });
+      void this.runRelayFetchForFile(job, 0, 0);
+    } else {
+      job.transport.sendControl({
+        type: 'accept',
+        transferId,
+        startFileIndex: 0,
+        startOffset: 0,
+        transportMode: 'webrtc',
+      });
+    }
     this.emit(this.snapshot(job));
+  }
+
+  private abortActiveRelay(job: IncomingTransferJob): void {
+    if (job.relayAbort) {
+      job.relayAbort.abort();
+      job.relayAbort = null;
+    }
+    this.stopNativeRelayPoller(job);
+  }
+
+  private stopNativeRelayPoller(job: IncomingTransferJob): void {
+    if (job.nativePollTimer !== null) {
+      clearInterval(job.nativePollTimer);
+      job.nativePollTimer = null;
+    }
+  }
+
+  private startNativeRelayPoller(
+    job: IncomingTransferJob,
+    token: string,
+    fileIndex: number,
+  ): void {
+    this.stopNativeRelayPoller(job);
+    const fileMeta = job.files[fileIndex];
+    if (!fileMeta) return;
+    let busy = false;
+
+    job.nativePollTimer = window.setInterval(async () => {
+      if (busy) return;
+      if (job.status !== 'transferring' && job.status !== 'verifying') return;
+      if (job.activeRelayToken !== token) return;
+      busy = true;
+      try {
+        const resp = await fetch(`/api/relay/${encodeURIComponent(token)}/progress`, {
+          cache: 'no-store',
+        });
+        if (!resp.ok) return;
+        const data = (await resp.json()) as {
+          found: boolean;
+          deliveredBytes: number;
+          done: boolean;
+          failed: boolean;
+        };
+        if (!data.found) return;
+        if (job.status !== 'transferring' && job.status !== 'verifying') return;
+
+        job.bytesReceivedForCurrentFile = Math.max(
+          job.bytesReceivedForCurrentFile,
+          Math.min(fileMeta.size, data.deliveredBytes),
+        );
+        job.contiguousFlushedBytes = job.bytesReceivedForCurrentFile;
+        this.maybeSendAck(job, true);
+
+        if (data.failed) {
+          this.stopNativeRelayPoller(job);
+          this.stopTelemetry(job);
+          job.status = 'error';
+          job.speedBps = 0;
+          job.etaSeconds = null;
+          job.errorMessage = '高速直通流传输中断';
+          this.emit(this.snapshot(job));
+          return;
+        }
+
+        if (data.done && data.deliveredBytes >= fileMeta.size) {
+          this.stopNativeRelayPoller(job);
+          this.stopTelemetry(job);
+          job.activeRelayToken = null;
+          job.verifiedCount = 1;
+          job.completedPriorBytes = fileMeta.size;
+          job.sinkSummary = '已通过浏览器原生流式下载保存';
+          job.status = 'completed';
+          job.speedBps = 0;
+          job.etaSeconds = 0;
+          job.transport.sendControl({
+            type: 'file_verified',
+            transferId: job.transferId,
+            fileIndex,
+            ok: true,
+          });
+          this.emit(this.snapshot(job));
+        }
+      } catch {
+        // transient poll error ignored until next interval
+      } finally {
+        busy = false;
+      }
+    }, 250);
   }
 
   rejectOffer(transferId: string): void {
     const job = this.jobs.get(transferId);
     if (!job) return;
     job.status = 'rejected';
+    this.stopTelemetry(job);
     job.transport.sendControl({ type: 'reject', transferId });
     this.emit(this.snapshot(job));
   }
@@ -269,8 +437,16 @@ export class TransferReceiver {
   pause(transferId: string): void {
     const job = this.jobs.get(transferId);
     if (!job || job.status !== 'transferring') return;
+    if (job.sinkKind === 'relay-native') return;
     job.status = 'paused';
+    this.abortActiveRelay(job);
     job.speedBps = 0;
+    job.etaSeconds = null;
+    this.stopTelemetry(job);
+    const meta = job.files[job.currentFileIndex];
+    if (meta) {
+      this.chainJob(job, () => this.flushFsaWriteBatch(job, meta));
+    }
     job.transport.sendControl({ type: 'pause', transferId });
     this.emit(this.snapshot(job));
   }
@@ -278,18 +454,29 @@ export class TransferReceiver {
   resume(transferId: string): void {
     const job = this.jobs.get(transferId);
     if (!job || job.status !== 'paused') return;
+    if (job.sinkKind === 'relay-native') return;
     this.chainJob(job, async () => {
+      const meta = job.files[job.currentFileIndex];
+      if (meta) {
+        await this.flushFsaWriteBatch(job, meta);
+      }
       job.inProgressBlocks.clear();
       job.completedSeqBlocks.clear();
       job.bytesReceivedForCurrentFile = job.contiguousFlushedBytes;
+      job.lastAckedTotalBytes = job.contiguousFlushedBytes;
       job.status = 'transferring';
-      job.lastSpeedTickAt = performance.now();
-      job.lastSpeedBytes = job.completedPriorBytes + job.contiguousFlushedBytes;
+      job.speedMeter.reset(job.completedPriorBytes + job.contiguousFlushedBytes);
+      this.startTelemetry(job);
+      if (job.transportMode === 'lan-stream') {
+        job.streamNonce = crypto.randomUUID();
+        void this.runRelayFetchForFile(job, job.currentFileIndex, job.contiguousFlushedBytes);
+      }
       job.transport.sendControl({
         type: 'resume',
         transferId,
         fileIndex: job.currentFileIndex,
         offset: job.contiguousFlushedBytes,
+        streamNonce: job.transportMode === 'lan-stream' ? job.streamNonce : undefined,
       });
       this.emit(this.snapshot(job));
     });
@@ -299,7 +486,14 @@ export class TransferReceiver {
     const job = this.jobs.get(transferId);
     if (!job || job.status === 'completed' || job.status === 'cancelled') return;
     job.status = 'cancelled';
+    this.abortActiveRelay(job);
+    if (job.activeRelayToken) {
+      void fetch(`/api/relay/${encodeURIComponent(job.activeRelayToken)}`, { method: 'DELETE' }).catch(() => undefined);
+      job.activeRelayToken = null;
+    }
     job.speedBps = 0;
+    job.etaSeconds = null;
+    this.stopTelemetry(job);
     job.transport.sendControl({ type: 'cancel', transferId });
     this.chainJob(job, () => this.cleanupJobFiles(job));
     this.emit(this.snapshot(job));
@@ -309,9 +503,103 @@ export class TransferReceiver {
     job.pendingChain = job.pendingChain.then(fn).catch((err) => {
       job.status = 'error';
       job.speedBps = 0;
+      this.stopTelemetry(job);
       job.errorMessage = err instanceof Error ? err.message : String(err);
       this.emit(this.snapshot(job));
     });
+  }
+
+  private startTelemetry(job: IncomingTransferJob): void {
+    this.stopTelemetry(job);
+    job.telemetryTimer = window.setInterval(() => {
+      this.tickTelemetry(job);
+    }, 250);
+  }
+
+  private stopTelemetry(job: IncomingTransferJob): void {
+    if (job.telemetryTimer !== null) {
+      clearInterval(job.telemetryTimer);
+      job.telemetryTimer = null;
+    }
+  }
+
+  private tickTelemetry(job: IncomingTransferJob): void {
+    if (job.status !== 'transferring' && job.status !== 'verifying') return;
+    const currentProgress = Math.max(job.contiguousFlushedBytes, job.bytesReceivedForCurrentFile);
+    const totalRecv = Math.min(job.totalBytes, job.completedPriorBytes + currentProgress);
+    const now = performance.now();
+    job.speedBps = job.speedMeter.record(totalRecv, now);
+    const remaining = Math.max(0, job.totalBytes - totalRecv);
+    job.etaSeconds = job.speedBps > 0 ? remaining / job.speedBps : null;
+    this.emit(this.snapshot(job));
+  }
+
+  private maybeSendAck(job: IncomingTransferJob, force = false): void {
+    const now = performance.now();
+    const byteDelta = job.bytesReceivedForCurrentFile - job.lastAckedTotalBytes;
+    const flushedDelta = job.contiguousFlushedBytes - job.lastAckedOffset;
+    if (
+      !force &&
+      byteDelta < ACK_INTERVAL_BYTES &&
+      flushedDelta < ACK_INTERVAL_BYTES &&
+      (now - job.lastAckSentAt < ACK_INTERVAL_MS || byteDelta <= 0)
+    ) {
+      return;
+    }
+    job.lastAckSentAt = now;
+    job.lastAckedOffset = job.contiguousFlushedBytes;
+    job.lastAckedTotalBytes = job.bytesReceivedForCurrentFile;
+    job.transport.sendControl({
+      type: 'ack',
+      transferId: job.transferId,
+      fileIndex: job.currentFileIndex,
+      ackOffset: job.contiguousFlushedBytes,
+      receivedBytes: job.bytesReceivedForCurrentFile,
+    });
+  }
+
+  private async flushFsaWriteBatch(job: IncomingTransferJob, fileMeta: OfferFileMeta): Promise<void> {
+    if (job.fsaWriteBatch.length === 0 || !job.activeWritable) return;
+    const batch = job.fsaWriteBatch.splice(0, job.fsaWriteBatch.length);
+    batch.sort((a, b) => a.blockStart - b.blockStart);
+
+    let i = 0;
+    while (i < batch.length) {
+      const startPos = batch[i].blockStart;
+      let totalLen = batch[i].data.byteLength;
+      let j = i + 1;
+      while (j < batch.length && batch[j].blockStart === startPos + totalLen) {
+        totalLen += batch[j].data.byteLength;
+        j++;
+      }
+
+      if (j === i + 1) {
+        await job.activeWritable.write({
+          type: 'write',
+          position: startPos,
+          data: batch[i].data,
+        });
+      } else {
+        const combined = new Uint8Array(totalLen);
+        let offset = 0;
+        for (let k = i; k < j; k++) {
+          combined.set(batch[k].data, offset);
+          offset += batch[k].data.byteLength;
+        }
+        await job.activeWritable.write({
+          type: 'write',
+          position: startPos,
+          data: combined,
+        });
+      }
+
+      for (let k = i; k < j; k++) {
+        job.flushedBlocks.add(batch[k].blockIndex);
+      }
+      i = j;
+    }
+
+    this.advanceContiguousProgress(job, fileMeta);
   }
 
   handleBinaryChunk(buffer: ArrayBuffer): void {
@@ -369,32 +657,31 @@ export class TransferReceiver {
     block.data.set(frame.payload, frame.offset - blockStart);
     block.receivedLen += frame.payload.byteLength;
     job.bytesReceivedForCurrentFile += frame.payload.byteLength;
-
-    const now = performance.now();
-    if (now - job.lastSpeedTickAt >= 200) {
-      const totalRecv = Math.min(job.totalBytes, job.completedPriorBytes + job.bytesReceivedForCurrentFile);
-      const dt = (now - job.lastSpeedTickAt) / 1000;
-      const instBps = dt > 0 ? (totalRecv - job.lastSpeedBytes) / dt : 0;
-      job.speedBps = job.speedBps === 0 ? instBps : job.speedBps * 0.6 + instBps * 0.4;
-      const remaining = Math.max(0, job.totalBytes - totalRecv);
-      job.etaSeconds = job.speedBps > 0 ? remaining / job.speedBps : null;
-      job.lastSpeedTickAt = now;
-      job.lastSpeedBytes = totalRecv;
-      this.emit(this.snapshot(job));
-    }
+    this.maybeSendAck(job);
 
     if (block.receivedLen < block.expectedLen) {
       return;
     }
 
-    // Complete 2 MiB block reassembled! Kick off hardware SHA-256 immediately and coalesce disk write.
+    // Complete 2 MiB block reassembled! Kick off zero-copy hardware SHA-256 and coalesce disk write.
     job.inProgressBlocks.delete(blockIndex);
     const completedData = block.data;
     const hashPromise = sha256Block(completedData);
+    this.enqueueCompletedBlock(job, frame.fileIndex, fileMeta, blockIndex, blockStart, completedData, hashPromise);
+  }
 
+  private enqueueCompletedBlock(
+    job: IncomingTransferJob,
+    fileIndex: number,
+    fileMeta: OfferFileMeta,
+    blockIndex: number,
+    blockStart: number,
+    completedData: Uint8Array<ArrayBuffer>,
+    hashPromise: Promise<Uint8Array>,
+  ): void {
     this.chainJob(job, async () => {
       if (job.status !== 'transferring' && job.status !== 'paused') return;
-      if (frame.fileIndex !== job.currentFileIndex) return;
+      if (fileIndex !== job.currentFileIndex) return;
       if (job.flushedBlocks.has(blockIndex)) return;
 
       // Capture digest BEFORE transferring buffer ownership to Web Worker
@@ -403,15 +690,12 @@ export class TransferReceiver {
 
       if (job.sinkKind === 'fsa-file' || job.sinkKind === 'fsa-dir') {
         if (!job.activeWritable) return;
-        await job.activeWritable.write({
-          type: 'write',
-          position: blockStart,
-          data: completedData,
-        });
-        job.flushedBlocks.add(blockIndex);
-        this.advanceContiguousProgress(job, fileMeta);
+        job.fsaWriteBatch.push({ blockIndex, blockStart, data: completedData });
+        if (job.fsaWriteBatch.length >= FSA_COALESCE_BLOCKS) {
+          await this.flushFsaWriteBatch(job, fileMeta);
+        }
       } else if (job.sinkKind === 'opfs-file') {
-        const key = `${job.opfsKeyPrefix}__${frame.fileIndex}`;
+        const key = `${job.opfsKeyPrefix}__${fileIndex}`;
         await this.diskWorker.call(
           {
             op: 'writeChunk',
@@ -452,21 +736,137 @@ export class TransferReceiver {
       }
 
       if (job.contiguousFlushedBytes - job.lastAckedOffset >= ACK_INTERVAL_BYTES) {
-        job.lastAckedOffset = job.contiguousFlushedBytes;
-        job.transport.sendControl({
-          type: 'ack',
-          transferId: job.transferId,
-          fileIndex: job.currentFileIndex,
-          ackOffset: job.contiguousFlushedBytes,
-        });
+        this.maybeSendAck(job, true);
       }
 
       const pendingSha = job.pendingFileDoneByIndex.get(job.currentFileIndex);
-      if (pendingSha !== undefined && job.contiguousFlushedBytes >= fileMeta.size) {
-        job.pendingFileDoneByIndex.delete(job.currentFileIndex);
-        await this.finalizeCurrentFile(job, job.currentFileIndex, pendingSha);
+      const relayReady =
+        job.transportMode !== 'lan-stream' ||
+        job.relayMode !== 'fetch' ||
+        job.relayStreamEofFiles.has(job.currentFileIndex);
+      if (
+        pendingSha !== undefined &&
+        relayReady &&
+        (job.contiguousFlushedBytes >= fileMeta.size || job.bytesReceivedForCurrentFile >= fileMeta.size)
+      ) {
+        await this.flushFsaWriteBatch(job, fileMeta);
+        if (job.contiguousFlushedBytes >= fileMeta.size) {
+          job.pendingFileDoneByIndex.delete(job.currentFileIndex);
+          await this.finalizeCurrentFile(job, job.currentFileIndex, pendingSha);
+        }
       }
     });
+  }
+
+  private async runRelayFetchForFile(
+    job: IncomingTransferJob,
+    fileIndex: number,
+    startOffset: number,
+  ): Promise<void> {
+    const fileMeta = job.files[fileIndex];
+    if (!fileMeta) return;
+
+    const token = `${job.streamNonce}_${fileIndex}_${startOffset}`;
+    job.activeRelayToken = token;
+    job.relayAbort?.abort();
+    const abort = new AbortController();
+    job.relayAbort = abort;
+
+    try {
+      const resp = await fetch(`/api/relay/${encodeURIComponent(token)}`, {
+        signal: abort.signal,
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        throw new Error(`高速直通流读取失败 (HTTP ${resp.status})`);
+      }
+
+      let offset = startOffset;
+      let curBlockIndex = Math.floor(offset / BLOCK_SIZE);
+      let curBlock: Uint8Array<ArrayBuffer> | null = null;
+      let curBlockPos = 0;
+
+      const reader = resp.body?.getReader();
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          if (job.status !== 'transferring' || fileIndex !== job.currentFileIndex) {
+            await reader.cancel().catch(() => undefined);
+            return;
+          }
+
+          let chunkPos = 0;
+          while (chunkPos < value.byteLength) {
+            if (!curBlock) {
+              const blockStart = curBlockIndex * BLOCK_SIZE;
+              const expectedLen = Math.min(BLOCK_SIZE, fileMeta.size - blockStart);
+              if (expectedLen <= 0) break;
+              curBlock = new Uint8Array(expectedLen);
+              curBlockPos = 0;
+            }
+            const take = Math.min(value.byteLength - chunkPos, curBlock.byteLength - curBlockPos);
+            curBlock.set(value.subarray(chunkPos, chunkPos + take), curBlockPos);
+            chunkPos += take;
+            curBlockPos += take;
+            offset += take;
+            job.bytesReceivedForCurrentFile = offset;
+            this.maybeSendAck(job);
+
+            if (curBlockPos === curBlock.byteLength) {
+              const completed = curBlock;
+              const blockIdx = curBlockIndex;
+              const blockStart = blockIdx * BLOCK_SIZE;
+              curBlock = null;
+              curBlockPos = 0;
+              curBlockIndex += 1;
+              this.enqueueCompletedBlock(
+                job,
+                fileIndex,
+                fileMeta,
+                blockIdx,
+                blockStart,
+                completed,
+                sha256Block(completed),
+              );
+            }
+          }
+        }
+      }
+
+      if (offset < fileMeta.size) {
+        throw new Error(`高速直通流提前中断（${offset}/${fileMeta.size}）`);
+      }
+
+      this.chainJob(job, async () => {
+        if (job.status !== 'transferring' && job.status !== 'paused') return;
+        if (fileIndex !== job.currentFileIndex) return;
+        job.relayStreamEofFiles.add(fileIndex);
+        job.activeRelayToken = null;
+        await this.flushFsaWriteBatch(job, fileMeta);
+        this.maybeSendAck(job, true);
+        const pendingSha = job.pendingFileDoneByIndex.get(fileIndex);
+        if (pendingSha !== undefined && job.contiguousFlushedBytes >= fileMeta.size) {
+          job.pendingFileDoneByIndex.delete(fileIndex);
+          await this.finalizeCurrentFile(job, fileIndex, pendingSha);
+        }
+      });
+    } catch (err) {
+      if (abort.signal.aborted || job.status === 'paused' || job.status === 'cancelled') {
+        return;
+      }
+      job.status = 'error';
+      job.speedBps = 0;
+      job.etaSeconds = null;
+      this.stopTelemetry(job);
+      job.errorMessage = err instanceof Error ? err.message : String(err);
+      this.emit(this.snapshot(job));
+    } finally {
+      if (job.relayAbort === abort) {
+        job.relayAbort = null;
+      }
+    }
   }
 
   private advanceContiguousProgress(job: IncomingTransferJob, fileMeta: OfferFileMeta): void {
@@ -485,6 +885,13 @@ export class TransferReceiver {
           transferId: msg.transferId,
           transferTag: msg.transferTag,
           transport,
+          transportMode: msg.transportMode ?? 'webrtc',
+          relayMode: 'fetch',
+          streamNonce: '',
+          relayAbort: null,
+          nativePollTimer: null,
+          activeRelayToken: null,
+          relayStreamEofFiles: new Set(),
           isFolder: msg.isFolder,
           rootName: msg.rootName,
           files: msg.files,
@@ -501,13 +908,16 @@ export class TransferReceiver {
           nextContiguousBlock: 0,
           contiguousFlushedBytes: 0,
           lastAckedOffset: 0,
+          lastAckedTotalBytes: 0,
+          lastAckSentAt: performance.now(),
           bytesReceivedForCurrentFile: 0,
           completedPriorBytes: 0,
           verifiedCount: 0,
           speedBps: 0,
           etaSeconds: null,
-          lastSpeedTickAt: performance.now(),
-          lastSpeedBytes: 0,
+          speedMeter: new SlidingSpeedMeter(2000),
+          telemetryTimer: null,
+          fsaWriteBatch: [],
           pendingChain: Promise.resolve(),
           pendingFileDoneByIndex: new Map(),
           pendingFutureFileChunks: new Map(),
@@ -523,10 +933,17 @@ export class TransferReceiver {
       case 'pause': {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
+        this.abortActiveRelay(job);
         this.chainJob(job, async () => {
+          const meta = job.files[job.currentFileIndex];
+          if (meta) {
+            await this.flushFsaWriteBatch(job, meta);
+          }
           if (job.status === 'transferring') {
             job.status = 'paused';
             job.speedBps = 0;
+            job.etaSeconds = null;
+            this.stopTelemetry(job);
             this.emit(this.snapshot(job));
           }
         });
@@ -541,9 +958,14 @@ export class TransferReceiver {
             job.inProgressBlocks.clear();
             job.completedSeqBlocks.clear();
             job.bytesReceivedForCurrentFile = job.contiguousFlushedBytes;
+            job.lastAckedTotalBytes = job.contiguousFlushedBytes;
             job.status = 'transferring';
-            job.lastSpeedTickAt = performance.now();
-            job.lastSpeedBytes = job.completedPriorBytes + job.contiguousFlushedBytes;
+            job.speedMeter.reset(job.completedPriorBytes + job.contiguousFlushedBytes);
+            this.startTelemetry(job);
+            if (job.transportMode === 'lan-stream' && msg.streamNonce) {
+              job.streamNonce = msg.streamNonce;
+              void this.runRelayFetchForFile(job, job.currentFileIndex, job.contiguousFlushedBytes);
+            }
             this.emit(this.snapshot(job));
           }
         });
@@ -554,7 +976,11 @@ export class TransferReceiver {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
         job.status = 'cancelled';
+        this.abortActiveRelay(job);
+        job.activeRelayToken = null;
         job.speedBps = 0;
+        job.etaSeconds = null;
+        this.stopTelemetry(job);
         this.chainJob(job, () => this.cleanupJobFiles(job));
         this.emit(this.snapshot(job));
         break;
@@ -565,11 +991,18 @@ export class TransferReceiver {
         if (!job) return;
         this.chainJob(job, async () => {
           const expectedFile = job.files[msg.fileIndex];
+          if (msg.fileIndex === job.currentFileIndex && expectedFile) {
+            await this.flushFsaWriteBatch(job, expectedFile);
+          }
+          const relayStillReading =
+            job.transportMode === 'lan-stream' &&
+            job.relayMode === 'fetch' &&
+            !job.relayStreamEofFiles.has(msg.fileIndex);
           if (
             msg.fileIndex > job.currentFileIndex ||
             (msg.fileIndex === job.currentFileIndex &&
               expectedFile &&
-              job.contiguousFlushedBytes < expectedFile.size)
+              (job.contiguousFlushedBytes < expectedFile.size || relayStillReading))
           ) {
             job.pendingFileDoneByIndex.set(msg.fileIndex, msg.sha256);
             return;
@@ -592,10 +1025,16 @@ export class TransferReceiver {
           return;
         }
         job.transport = transport;
+        this.abortActiveRelay(job);
         this.chainJob(job, async () => {
+          const meta = job.files[job.currentFileIndex];
+          if (meta) {
+            await this.flushFsaWriteBatch(job, meta);
+          }
           const canResume =
             job.sinkKind !== 'opfs-zip' &&
             job.sinkKind !== 'blob' &&
+            job.sinkKind !== 'relay-native' &&
             (job.status === 'paused' || job.status === 'transferring' || job.status === 'error');
 
           if (canResume && job.sinkKind === 'opfs-file' && job.blockDigests.size < job.nextContiguousBlock) {
@@ -614,12 +1053,21 @@ export class TransferReceiver {
             }
           }
 
+          let resumeNonce: string | undefined;
           if (canResume) {
             job.inProgressBlocks.clear();
             job.completedSeqBlocks.clear();
             job.bytesReceivedForCurrentFile = job.contiguousFlushedBytes;
+            job.lastAckedTotalBytes = job.contiguousFlushedBytes;
             job.status = 'transferring';
             job.errorMessage = undefined;
+            job.speedMeter.reset(job.completedPriorBytes + job.contiguousFlushedBytes);
+            this.startTelemetry(job);
+            if (job.transportMode === 'lan-stream') {
+              job.streamNonce = crypto.randomUUID();
+              resumeNonce = job.streamNonce;
+              void this.runRelayFetchForFile(job, job.currentFileIndex, job.contiguousFlushedBytes);
+            }
             this.emit(this.snapshot(job));
           }
           transport.sendControl({
@@ -628,6 +1076,7 @@ export class TransferReceiver {
             canResume,
             fileIndex: job.currentFileIndex,
             offset: job.contiguousFlushedBytes,
+            streamNonce: resumeNonce,
           });
         });
         break;
@@ -642,7 +1091,10 @@ export class TransferReceiver {
     for (const job of this.jobs.values()) {
       if (job.transport.peerId === peerId && job.status === 'transferring') {
         job.status = 'paused';
+        this.abortActiveRelay(job);
         job.speedBps = 0;
+        job.etaSeconds = null;
+        this.stopTelemetry(job);
         this.emit(this.snapshot(job));
       }
     }
@@ -690,6 +1142,8 @@ export class TransferReceiver {
     const fileMeta = job.files[fileIndex];
     if (!fileMeta) return;
 
+    await this.flushFsaWriteBatch(job, fileMeta);
+
     const numBlocks = fileMeta.size === 0 ? 0 : Math.ceil(fileMeta.size / BLOCK_SIZE);
     const orderedDigests: Uint8Array[] = [];
     for (let b = 0; b < numBlocks; b++) {
@@ -697,6 +1151,7 @@ export class TransferReceiver {
       if (!d) {
         job.status = 'error';
         job.speedBps = 0;
+        this.stopTelemetry(job);
         job.errorMessage = `${fileMeta.name} 缺少分块校验数据 (#${b})`;
         this.emit(this.snapshot(job));
         return;
@@ -747,6 +1202,7 @@ export class TransferReceiver {
     if (!ok) {
       job.status = 'error';
       job.speedBps = 0;
+      this.stopTelemetry(job);
       job.errorMessage = `${fileMeta.name} 完整性校验失败，文件可能已损坏`;
       this.emit(this.snapshot(job));
       return;
@@ -759,26 +1215,36 @@ export class TransferReceiver {
     job.flushedBlocks.clear();
     job.completedSeqBlocks.clear();
     job.blockDigests.clear();
+    job.fsaWriteBatch = [];
     job.nextContiguousBlock = 0;
     job.contiguousFlushedBytes = 0;
     job.lastAckedOffset = 0;
+    job.lastAckedTotalBytes = 0;
     job.bytesReceivedForCurrentFile = 0;
 
     if (job.currentFileIndex < job.files.length) {
       await this.openFileAtIndex(job, job.currentFileIndex, true);
 
-      // Drain any chunks for this file that arrived while the previous file was finalizing
-      const queued = job.pendingFutureFileChunks.get(job.currentFileIndex);
-      if (queued && queued.length > 0) {
-        job.pendingFutureFileChunks.delete(job.currentFileIndex);
-        for (const buf of queued) {
-          this.processChunkForCurrentFile(job, decodeFileChunkFrame(buf));
+      if (job.transportMode === 'lan-stream' && job.relayMode === 'fetch') {
+        void this.runRelayFetchForFile(job, job.currentFileIndex, 0);
+      } else {
+        // Drain any chunks for this file that arrived while the previous file was finalizing
+        const queued = job.pendingFutureFileChunks.get(job.currentFileIndex);
+        if (queued && queued.length > 0) {
+          job.pendingFutureFileChunks.delete(job.currentFileIndex);
+          for (const buf of queued) {
+            this.processChunkForCurrentFile(job, decodeFileChunkFrame(buf));
+          }
         }
       }
 
       const nextSha = job.pendingFileDoneByIndex.get(job.currentFileIndex);
       const nextFile = job.files[job.currentFileIndex];
-      if (nextSha !== undefined && nextFile && nextFile.size === 0) {
+      const nextRelayReady =
+        job.transportMode !== 'lan-stream' ||
+        job.relayMode !== 'fetch' ||
+        job.relayStreamEofFiles.has(job.currentFileIndex);
+      if (nextSha !== undefined && nextFile && nextFile.size === 0 && nextRelayReady) {
         job.pendingFileDoneByIndex.delete(job.currentFileIndex);
         await this.finalizeCurrentFile(job, job.currentFileIndex, nextSha);
         return;
@@ -812,6 +1278,7 @@ export class TransferReceiver {
     job.status = 'completed';
     job.speedBps = 0;
     job.etaSeconds = 0;
+    this.stopTelemetry(job);
     this.emit(this.snapshot(job));
   }
 
@@ -857,6 +1324,8 @@ export class TransferReceiver {
       transferId: job.transferId,
       direction: 'receive',
       peerId: job.transport.peerId,
+      transportMode: job.transportMode,
+      canPause: job.sinkKind !== 'relay-native',
       isFolder: job.isFolder,
       title,
       files: job.files,

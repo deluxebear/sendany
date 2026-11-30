@@ -8,6 +8,7 @@ import { StreamingStoreZipWriter } from '../store-zip';
 import { sanitizeRelativePath, collectFromClipboardData } from '../folder-reader';
 import {
   ControlChunkAssembler,
+  SlidingSpeedMeter,
   decodeFileChunkFrame,
   encodeFileChunkFrame,
   makeTransferTag,
@@ -194,5 +195,27 @@ describe('collectFromClipboardData', () => {
     } as unknown as DataTransfer;
     expect(collectFromClipboardData(textOnly).files).toHaveLength(0);
     expect(collectFromClipboardData(null).files).toHaveLength(0);
+  });
+});
+
+describe('SlidingSpeedMeter', () => {
+  it('computes accurate sliding-window throughput and handles resets', () => {
+    const meter = new SlidingSpeedMeter(2000);
+    meter.reset(0, 1000);
+    expect(meter.record(1_000_000, 1050)).toBe(0); // < 80ms warmup guard
+
+    // 10 MB/s steady rate over 1s, 2s, 3s
+    const speed1 = meter.record(10_000_000, 2000);
+    expect(Math.round(speed1)).toBe(10_000_000);
+
+    const speed2 = meter.record(20_000_000, 3000);
+    expect(Math.round(speed2)).toBe(10_000_000);
+
+    // After sliding past 2000ms window, old samples drop off
+    const speed3 = meter.record(40_000_000, 4000);
+    expect(Math.round(speed3)).toBe(15_000_000); // 30MB over [2000..4000]
+
+    meter.reset(40_000_000, 5000);
+    expect(meter.record(45_000_000, 6000)).toBe(5_000_000);
   });
 });

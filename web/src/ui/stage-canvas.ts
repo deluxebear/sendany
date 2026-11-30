@@ -131,6 +131,17 @@ export class StageCanvasEngine {
     }
   }
 
+  updateTransferStates(states: Map<string, { transferring: boolean; progress: number }>): void {
+    for (const anchor of this.peerAnchors) {
+      const st = states.get(anchor.id);
+      anchor.transferring = st?.transferring ?? false;
+      anchor.progress = st?.progress ?? 0;
+    }
+    if (this.reducedMotion) {
+      this.renderStatic();
+    }
+  }
+
   setDragTether(pointer: StagePoint | null, hoveredPeerId: string | null): void {
     this.dragPointer = pointer;
     this.hoveredPeerId = hoveredPeerId;

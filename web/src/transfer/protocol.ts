@@ -1,6 +1,9 @@
 /**
- * P2P DataChannel control & binary framing protocol.
+ * P2P DataChannel & LAN HTTPS stream control & binary framing protocol.
  */
+
+export type TransportMode = 'lan-stream' | 'webrtc';
+export type RelayReceiveMode = 'fetch' | 'native';
 
 export interface OfferFileMeta {
   index: number;
@@ -26,12 +29,16 @@ export type ControlMessage =
       rootName?: string;
       totalBytes: number;
       files: OfferFileMeta[];
+      transportMode?: TransportMode;
     }
   | {
       type: 'accept';
       transferId: string;
       startFileIndex: number;
       startOffset: number;
+      transportMode?: TransportMode;
+      streamNonce?: string;
+      relayMode?: RelayReceiveMode;
     }
   | {
       type: 'reject';
@@ -43,6 +50,7 @@ export type ControlMessage =
       transferId: string;
       fileIndex: number;
       ackOffset: number;
+      receivedBytes?: number;
     }
   | {
       type: 'pause';
@@ -53,6 +61,7 @@ export type ControlMessage =
       transferId: string;
       fileIndex: number;
       offset: number;
+      streamNonce?: string;
     }
   | {
       type: 'cancel';
@@ -82,6 +91,7 @@ export type ControlMessage =
       canResume: boolean;
       fileIndex: number;
       offset: number;
+      streamNonce?: string;
     };
 
 export const CHUNK_HEADER_BYTES = 16;
@@ -143,6 +153,8 @@ export interface TransferProgressSnapshot {
   transferId: string;
   direction: 'send' | 'receive';
   peerId: string;
+  transportMode?: TransportMode;
+  canPause?: boolean;
   isFolder: boolean;
   title: string;
   files: OfferFileMeta[];
@@ -242,4 +254,38 @@ export function formatDuration(seconds: number | null): string {
   if (mins < 60) return `${mins} 分 ${secs} 秒`;
   const hrs = Math.floor(mins / 60);
   return `${hrs} 小时 ${mins % 60} 分`;
+}
+
+/** Smooth 2-second sliding-window speed meter shared by sender and receiver. */
+export class SlidingSpeedMeter {
+  private readonly samples: Array<{ t: number; bytes: number }> = [];
+
+  constructor(private readonly windowMs = 2000) {}
+
+  reset(bytes = 0, now = performance.now()): void {
+    this.samples.length = 0;
+    this.samples.push({ t: now, bytes: Math.max(0, bytes) });
+  }
+
+  record(bytes: number, now = performance.now()): number {
+    const clamped = Math.max(0, bytes);
+    const last = this.samples[this.samples.length - 1];
+    if (!last || now > last.t) {
+      this.samples.push({ t: now, bytes: clamped });
+    } else {
+      last.bytes = Math.max(last.bytes, clamped);
+    }
+
+    const cutoff = now - this.windowMs;
+    while (this.samples.length > 2 && this.samples[1].t <= cutoff) {
+      this.samples.shift();
+    }
+
+    const oldest = this.samples[0];
+    if (!oldest) return 0;
+    const dtMs = now - oldest.t;
+    if (dtMs < 80) return 0;
+    const delta = clamped - oldest.bytes;
+    return delta > 0 ? (delta * 1000) / dtMs : 0;
+  }
 }

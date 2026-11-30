@@ -12,7 +12,12 @@ import {
   type ServerConfig,
 } from './net/signaling';
 import { collectFromClipboardData, type CollectedSelection } from './transfer/folder-reader';
-import { formatBytes, type ControlMessage, type TransferProgressSnapshot } from './transfer/protocol';
+import {
+  formatBytes,
+  type ControlMessage,
+  type TransferProgressSnapshot,
+  type TransportMode,
+} from './transfer/protocol';
 import { TransferReceiver } from './transfer/receiver';
 import { TransferSender, type PeerTransport } from './transfer/sender';
 import { closeTopLayerDialog, wireDialogEnhancements } from './ui/dialog';
@@ -32,6 +37,7 @@ interface BeforeInstallPromptEvent extends Event {
 const STORAGE_NAME_KEY = 'sendany_device_name';
 const STORAGE_ROOM_KEY = 'sendany_last_room';
 const STORAGE_CLIENT_ID_KEY = 'sendany_client_id';
+const STORAGE_TRANSPORT_MODE_KEY = 'sendany_transport_mode';
 
 const toast = new ToastManager();
 const themeManager = new ThemeManager();
@@ -48,6 +54,7 @@ const tabRoom = document.getElementById('tab-room')!;
 const btnInstall = document.getElementById('btn-install-app') as HTMLButtonElement;
 const btnSchemeToggle = document.getElementById('btn-scheme-toggle') as HTMLButtonElement;
 const btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
+const btnTransportMode = document.getElementById('btn-transport-mode') as HTMLButtonElement;
 const themeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]'));
 
 // Dialog elements
@@ -105,6 +112,8 @@ let selfId = '';
 let selfStatus = 'connecting';
 let peers: PeerInfo[] = [];
 let selectedPeerId: string | null = null;
+const savedTransportMode = localStorage.getItem(STORAGE_TRANSPORT_MODE_KEY);
+let transportMode: TransportMode = savedTransportMode === 'webrtc' ? 'webrtc' : 'lan-stream';
 const rtcSnapshots = new Map<string, PeerConnectionSnapshot>();
 const chatByPeer = new Map<string, ChatMessageItem[]>();
 const pendingOfferQueue: TransferProgressSnapshot[] = [];
@@ -153,7 +162,7 @@ function flushQueuedSends(peerId: string): void {
   if (!q || q.length === 0) return;
   while (q.length > 0) {
     const sel = q.shift()!;
-    sender.startBatch(transport, sel.files, sel.isFolder, sel.rootName);
+    sender.startBatch(transport, sel.files, sel.isFolder, sel.rootName, transportMode);
   }
 }
 
@@ -246,12 +255,12 @@ function sendSelectionToPeer(peerId: string, selection: CollectedSelection): voi
   const transport = rtc.ensureConnected(peerId);
   const state = rtc.getState(peerId).state;
   if (state === 'connected') {
-    sender.startBatch(transport, selection.files, selection.isFolder, selection.rootName);
+    sender.startBatch(transport, selection.files, selection.isFolder, selection.rootName, transportMode);
   } else {
     const list = queuedSelections.get(peerId) ?? [];
     list.push(selection);
     queuedSelections.set(peerId, list);
-    void toast.show('正在建立点对点连接，连通后将自动发起文件请求', 'info', 3000);
+    void toast.show('正在建立连接，连通后将自动发起文件请求', 'info', 3000);
   }
   refreshSessionView();
 }
@@ -331,7 +340,8 @@ function showNextIncomingModal(): void {
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
   const senderName = peers.find((p) => p.id === offer.peerId)?.name || '局域网设备';
-  incomingDesc.textContent = `${senderName} 想通过点对点直传向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
+  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速直通' : 'WebRTC 点对点直传';
+  incomingDesc.textContent = `${senderName} 想通过${viaLabel}向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
 
   selectedPeerId = offer.peerId;
   appShell.dataset.sessionOpen = 'true';
@@ -625,8 +635,36 @@ function syncSoundButton(): void {
   btnSoundToggle.title = on ? '点击静音提示音' : '点击开启提示音';
 }
 
+function syncTransportModeButton(): void {
+  const isLan = transportMode === 'lan-stream';
+  btnTransportMode.dataset.mode = transportMode;
+  btnTransportMode.setAttribute('aria-pressed', isLan ? 'true' : 'false');
+  const iconEl = btnTransportMode.querySelector('.transport-pill-icon');
+  const labelEl = btnTransportMode.querySelector('.transport-pill-label');
+  if (iconEl) iconEl.textContent = isLan ? '⚡' : '🔗';
+  if (labelEl) labelEl.textContent = isLan ? '高速直通' : '纯 P2P';
+  btnTransportMode.title = isLan
+    ? '当前：局域网高速直通（HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
+    : '当前：纯 WebRTC P2P（文件不经服务端管道）· 点击切换为局域网高速直通';
+}
+
 syncAppearanceControls();
 syncSoundButton();
+syncTransportModeButton();
+
+btnTransportMode.addEventListener('click', () => {
+  transportMode = transportMode === 'lan-stream' ? 'webrtc' : 'lan-stream';
+  localStorage.setItem(STORAGE_TRANSPORT_MODE_KEY, transportMode);
+  syncTransportModeButton();
+  sound.playThemeSwitch();
+  void toast.show(
+    transportMode === 'lan-stream'
+      ? '已切换为「⚡ 局域网高速直通」（HTTPS 内存零落盘满速管道）'
+      : '已切换为「🔗 纯 WebRTC P2P」（文件不经过本地服务）',
+    'info',
+    2800,
+  );
+});
 
 themeManager.onChange(() => {
   syncAppearanceControls();

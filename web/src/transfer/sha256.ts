@@ -164,11 +164,14 @@ export const TRANSFER_BLOCK_SIZE = 2 * 1024 * 1024;
 
 export async function sha256Block(data: Uint8Array): Promise<Uint8Array> {
   if (globalThis.crypto?.subtle) {
-    // Copy slice into a guaranteed non-shared ArrayBuffer view if needed
-    const buf = data.buffer instanceof ArrayBuffer
-      ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
-      : new Uint8Array(data).buffer;
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+    // Zero-copy view when backed by a normal ArrayBuffer (avoid copying 2 MiB per block on main thread).
+    if (data.buffer instanceof ArrayBuffer) {
+      const view = data as Uint8Array<ArrayBuffer>;
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', view);
+      return new Uint8Array(digest);
+    }
+    const copy = new Uint8Array(data);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
     return new Uint8Array(digest);
   }
   return new IncrementalSha256().update(data).digest();

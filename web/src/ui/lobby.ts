@@ -90,8 +90,15 @@ export class LobbyView {
 
   setTransfers(transfers: TransferProgressSnapshot[]): void {
     this.transfers = transfers;
-    this.updatePeerTransferRings();
-    this.syncGeometryToCanvasAndSvg();
+    const activeChanged = this.updatePeerTransferRings();
+    const stateMap = new Map<string, { transferring: boolean; progress: number }>();
+    for (const peer of this.peers) {
+      stateMap.set(peer.id, this.getPeerActiveTransfer(peer.id));
+    }
+    this.stageCanvas.updateTransferStates(stateMap);
+    if (activeChanged && this.theme === 'tactile') {
+      this.syncGeometryToCanvasAndSvg();
+    }
   }
 
   getPeerCardElement(peerId: string): HTMLElement | null {
@@ -488,13 +495,18 @@ export class LobbyView {
     return { transferring, progress };
   }
 
-  private updatePeerTransferRings(): void {
+  private updatePeerTransferRings(): boolean {
+    let stateChanged = false;
     const circumference = 2 * Math.PI * 28;
     for (const card of this.nodesLayerEl.querySelectorAll<HTMLElement>('.peer-card')) {
       const peerId = card.dataset.peerId;
       if (!peerId) continue;
       const { transferring, progress } = this.getPeerActiveTransfer(peerId);
-      card.dataset.transferring = transferring ? 'true' : 'false';
+      const nextFlag = transferring ? 'true' : 'false';
+      if (card.dataset.transferring !== nextFlag) {
+        card.dataset.transferring = nextFlag;
+        stateChanged = true;
+      }
       const fill = card.querySelector<SVGCircleElement>('.peer-ring-fill');
       if (fill) {
         const activeProgress = transferring || progress > 0 ? Math.max(0.04, progress) : 0;
@@ -502,6 +514,7 @@ export class LobbyView {
         fill.style.strokeDashoffset = `${circumference * (1 - activeProgress)}`;
       }
     }
+    return stateChanged;
   }
 
   private updateSpatialLayout(): void {

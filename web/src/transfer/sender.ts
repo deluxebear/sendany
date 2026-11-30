@@ -1,10 +1,13 @@
 import type { OutgoingFileItem } from './folder-reader';
 import {
   CHUNK_HEADER_BYTES,
+  SlidingSpeedMeter,
   encodeFileChunkFrame,
   makeTransferTag,
   type ControlMessage,
+  type RelayReceiveMode,
   type TransferProgressSnapshot,
+  type TransportMode,
 } from './protocol';
 import {
   TRANSFER_BLOCK_SIZE,
@@ -17,6 +20,7 @@ export interface PeerTransport {
   peerId: string;
   sendControl(msg: ControlMessage): void;
   getFileChannels(): RTCDataChannel[];
+  getBufferedAmount(): number;
   getMaxMessageSize(): number;
 }
 
@@ -24,6 +28,13 @@ interface OutgoingTransferJob {
   transferId: string;
   transferTag: number;
   transport: PeerTransport;
+  transportMode: TransportMode;
+  relayMode: RelayReceiveMode;
+  streamNonce: string;
+  activeXhr: XMLHttpRequest | null;
+  activeRelayToken: string | null;
+  relayUploadedOffset: number;
+  fileHashCache: Map<number, Promise<string>>;
   isFolder: boolean;
   rootName?: string;
   items: OutgoingFileItem[];
@@ -33,19 +44,21 @@ interface OutgoingTransferJob {
   currentOffset: number;
   completedPriorBytes: number;
   ackOffsetByFile: Map<number, number>;
+  receivedByFile: Map<number, number>;
   verifiedCount: number;
+  displayedBytes: number;
   speedBps: number;
   etaSeconds: number | null;
   errorMessage?: string;
   wakeSignal: (() => void) | null;
   loopRunning: boolean;
   restartLoopNeeded: boolean;
-  startTimestamp: number;
-  lastSpeedTickAt: number;
-  lastSpeedBytes: number;
+  speedMeter: SlidingSpeedMeter;
+  telemetryTimer: number | null;
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
+const CHUNK_PAYLOAD_CAP = 240 * 1024;
 const PER_CHANNEL_HIGH_WATER = 4 * 1024 * 1024;
 const PER_CHANNEL_LOW_WATER = 1 * 1024 * 1024;
 const MAX_IN_FLIGHT_UNACKED_BYTES = 24 * 1024 * 1024;
@@ -74,6 +87,7 @@ export class TransferSender {
     items: OutgoingFileItem[],
     isFolder: boolean,
     rootName?: string,
+    transportMode: TransportMode = 'lan-stream',
   ): TransferProgressSnapshot {
     const transferId = crypto.randomUUID();
     const transferTag = makeTransferTag(transferId);
@@ -83,6 +97,13 @@ export class TransferSender {
       transferId,
       transferTag,
       transport,
+      transportMode,
+      relayMode: 'fetch',
+      streamNonce: '',
+      activeXhr: null,
+      activeRelayToken: null,
+      relayUploadedOffset: 0,
+      fileHashCache: new Map(),
       isFolder,
       rootName,
       items,
@@ -92,15 +113,16 @@ export class TransferSender {
       currentOffset: 0,
       completedPriorBytes: 0,
       ackOffsetByFile: new Map(),
+      receivedByFile: new Map(),
       verifiedCount: 0,
+      displayedBytes: 0,
       speedBps: 0,
       etaSeconds: null,
       wakeSignal: null,
       loopRunning: false,
       restartLoopNeeded: false,
-      startTimestamp: performance.now(),
-      lastSpeedTickAt: performance.now(),
-      lastSpeedBytes: 0,
+      speedMeter: new SlidingSpeedMeter(2000),
+      telemetryTimer: null,
     };
 
     this.jobs.set(transferId, job);
@@ -112,6 +134,7 @@ export class TransferSender {
       isFolder,
       rootName,
       totalBytes,
+      transportMode,
       files: items.map((item, index) => ({
         index,
         name: item.name,
@@ -127,14 +150,33 @@ export class TransferSender {
     return snap;
   }
 
+  private abortActiveRelay(job: OutgoingTransferJob): void {
+    if (job.activeXhr) {
+      job.activeXhr.abort();
+      job.activeXhr = null;
+    }
+  }
+
   pause(transferId: string): void {
     const job = this.jobs.get(transferId);
     if (!job) return;
     if (job.status === 'transferring' || job.status === 'waiting_accept') {
       job.status = 'paused';
-      // Align offset back to block boundary so resume always re-reads clean full blocks
-      job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+      this.abortActiveRelay(job);
+      if (job.transportMode === 'lan-stream') {
+        const confirmed = Math.max(
+          job.ackOffsetByFile.get(job.currentFileIndex) ?? 0,
+          job.receivedByFile.get(job.currentFileIndex) ?? 0,
+        );
+        job.currentOffset = Math.floor(confirmed / BLOCK_SIZE) * BLOCK_SIZE;
+      } else {
+        job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+      }
+      job.relayUploadedOffset = job.currentOffset;
+      job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
       job.speedBps = 0;
+      job.etaSeconds = null;
+      this.stopTelemetry(job);
       job.transport.sendControl({ type: 'pause', transferId });
       job.wakeSignal?.();
       this.emit(this.snapshot(job));
@@ -144,10 +186,20 @@ export class TransferSender {
   resume(transferId: string): void {
     const job = this.jobs.get(transferId);
     if (!job || job.status !== 'paused') return;
+    if (job.transportMode === 'lan-stream') {
+      if (job.relayMode === 'native') return;
+      job.status = 'transferring';
+      job.speedMeter.reset(job.displayedBytes);
+      this.startTelemetry(job);
+      job.transport.sendControl({ type: 'resume_query', transferId });
+      this.emit(this.snapshot(job));
+      return;
+    }
     job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+    job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
     job.status = 'transferring';
-    job.lastSpeedTickAt = performance.now();
-    job.lastSpeedBytes = this.totalTransferredBytes(job);
+    job.speedMeter.reset(job.displayedBytes);
+    this.startTelemetry(job);
     job.transport.sendControl({
       type: 'resume',
       transferId,
@@ -163,7 +215,14 @@ export class TransferSender {
     if (!job) return;
     if (job.status === 'completed' || job.status === 'cancelled') return;
     job.status = 'cancelled';
+    this.abortActiveRelay(job);
+    if (job.activeRelayToken) {
+      void fetch(`/api/relay/${encodeURIComponent(job.activeRelayToken)}`, { method: 'DELETE' }).catch(() => undefined);
+      job.activeRelayToken = null;
+    }
     job.speedBps = 0;
+    job.etaSeconds = null;
+    this.stopTelemetry(job);
     job.transport.sendControl({ type: 'cancel', transferId });
     job.wakeSignal?.();
     this.emit(this.snapshot(job));
@@ -174,15 +233,21 @@ export class TransferSender {
       case 'accept': {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
+        job.transportMode = msg.transportMode ?? job.transportMode ?? 'webrtc';
+        job.relayMode = msg.relayMode ?? 'fetch';
+        job.streamNonce = msg.streamNonce ?? '';
         job.currentFileIndex = Math.max(0, msg.startFileIndex);
         job.currentOffset = Math.max(0, msg.startOffset);
+        job.relayUploadedOffset = job.currentOffset;
         job.completedPriorBytes = this.sumSizesBefore(job, job.currentFileIndex);
         job.ackOffsetByFile.set(job.currentFileIndex, job.currentOffset);
+        job.receivedByFile.set(job.currentFileIndex, job.currentOffset);
+        job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
         job.status = 'transferring';
-        job.lastSpeedTickAt = performance.now();
-        job.lastSpeedBytes = this.totalTransferredBytes(job);
+        job.speedMeter.reset(job.displayedBytes);
+        this.startTelemetry(job);
         this.emit(this.snapshot(job));
-        void this.runSendLoop(job);
+        this.launchSendLoop(job);
         break;
       }
       case 'reject': {
@@ -190,6 +255,7 @@ export class TransferSender {
         if (!job) return;
         job.status = 'rejected';
         job.speedBps = 0;
+        this.stopTelemetry(job);
         job.wakeSignal?.();
         this.emit(this.snapshot(job));
         break;
@@ -197,9 +263,19 @@ export class TransferSender {
       case 'ack': {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
-        const prev = job.ackOffsetByFile.get(msg.fileIndex) ?? 0;
-        if (msg.ackOffset > prev) {
+        let updated = false;
+        const prevAck = job.ackOffsetByFile.get(msg.fileIndex) ?? 0;
+        if (msg.ackOffset > prevAck) {
           job.ackOffsetByFile.set(msg.fileIndex, msg.ackOffset);
+          updated = true;
+        }
+        const incomingRecv = msg.receivedBytes ?? msg.ackOffset;
+        const prevRecv = job.receivedByFile.get(msg.fileIndex) ?? 0;
+        if (incomingRecv > prevRecv) {
+          job.receivedByFile.set(msg.fileIndex, incomingRecv);
+          updated = true;
+        }
+        if (updated) {
           job.wakeSignal?.();
         }
         break;
@@ -209,8 +285,21 @@ export class TransferSender {
         if (!job) return;
         if (job.status === 'transferring') {
           job.status = 'paused';
-          job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+          this.abortActiveRelay(job);
+          if (job.transportMode === 'lan-stream') {
+            const confirmed = Math.max(
+              job.ackOffsetByFile.get(job.currentFileIndex) ?? 0,
+              job.receivedByFile.get(job.currentFileIndex) ?? 0,
+            );
+            job.currentOffset = Math.floor(confirmed / BLOCK_SIZE) * BLOCK_SIZE;
+          } else {
+            job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+          }
+          job.relayUploadedOffset = job.currentOffset;
+          job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
           job.speedBps = 0;
+          job.etaSeconds = null;
+          this.stopTelemetry(job);
           job.wakeSignal?.();
           this.emit(this.snapshot(job));
         }
@@ -220,16 +309,22 @@ export class TransferSender {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
         if (job.status === 'paused' || job.status === 'error') {
+          if (msg.streamNonce) {
+            job.streamNonce = msg.streamNonce;
+          }
           job.currentFileIndex = Math.max(0, msg.fileIndex);
           job.currentOffset = Math.floor(Math.max(0, msg.offset) / BLOCK_SIZE) * BLOCK_SIZE;
+          job.relayUploadedOffset = job.currentOffset;
           job.completedPriorBytes = this.sumSizesBefore(job, job.currentFileIndex);
           job.ackOffsetByFile.set(job.currentFileIndex, job.currentOffset);
+          job.receivedByFile.set(job.currentFileIndex, job.currentOffset);
+          job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
           job.status = 'transferring';
           job.errorMessage = undefined;
-          job.lastSpeedTickAt = performance.now();
-          job.lastSpeedBytes = this.totalTransferredBytes(job);
+          job.speedMeter.reset(job.displayedBytes);
+          this.startTelemetry(job);
           this.emit(this.snapshot(job));
-          void this.runSendLoop(job);
+          this.launchSendLoop(job);
         }
         break;
       }
@@ -237,7 +332,11 @@ export class TransferSender {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
         job.status = 'cancelled';
+        this.abortActiveRelay(job);
+        job.activeRelayToken = null;
         job.speedBps = 0;
+        job.etaSeconds = null;
+        this.stopTelemetry(job);
         job.wakeSignal?.();
         this.emit(this.snapshot(job));
         break;
@@ -247,7 +346,9 @@ export class TransferSender {
         if (!job) return;
         if (!msg.ok) {
           job.status = 'error';
+          job.speedBps = 0;
           job.errorMessage = `文件校验不一致（#${msg.fileIndex + 1}）`;
+          this.stopTelemetry(job);
           job.wakeSignal?.();
           this.emit(this.snapshot(job));
           return;
@@ -256,8 +357,10 @@ export class TransferSender {
         job.wakeSignal?.();
         if (job.verifiedCount >= job.items.length) {
           job.status = 'completed';
+          job.displayedBytes = job.totalBytes;
           job.speedBps = 0;
           job.etaSeconds = 0;
+          this.stopTelemetry(job);
         }
         this.emit(this.snapshot(job));
         break;
@@ -266,14 +369,22 @@ export class TransferSender {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
         if (msg.canResume && (job.status === 'paused' || job.status === 'transferring' || job.status === 'error')) {
+          if (msg.streamNonce) {
+            job.streamNonce = msg.streamNonce;
+          }
           job.currentFileIndex = Math.max(0, msg.fileIndex);
           job.currentOffset = Math.floor(Math.max(0, msg.offset) / BLOCK_SIZE) * BLOCK_SIZE;
+          job.relayUploadedOffset = job.currentOffset;
           job.completedPriorBytes = this.sumSizesBefore(job, job.currentFileIndex);
           job.ackOffsetByFile.set(job.currentFileIndex, job.currentOffset);
+          job.receivedByFile.set(job.currentFileIndex, job.currentOffset);
+          job.displayedBytes = Math.min(job.totalBytes, job.completedPriorBytes + job.currentOffset);
           job.status = 'transferring';
           job.errorMessage = undefined;
+          job.speedMeter.reset(job.displayedBytes);
+          this.startTelemetry(job);
           this.emit(this.snapshot(job));
-          void this.runSendLoop(job);
+          this.launchSendLoop(job);
         }
         break;
       }
@@ -297,12 +408,81 @@ export class TransferSender {
     for (const job of this.jobs.values()) {
       if (job.transport.peerId === peerId && job.status === 'transferring') {
         job.status = 'paused';
-        job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+        this.abortActiveRelay(job);
+        if (job.transportMode === 'lan-stream') {
+          const confirmed = Math.max(
+            job.ackOffsetByFile.get(job.currentFileIndex) ?? 0,
+            job.receivedByFile.get(job.currentFileIndex) ?? 0,
+          );
+          job.currentOffset = Math.floor(confirmed / BLOCK_SIZE) * BLOCK_SIZE;
+        } else {
+          job.currentOffset = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
+        }
+        job.relayUploadedOffset = job.currentOffset;
         job.speedBps = 0;
+        job.etaSeconds = null;
+        this.stopTelemetry(job);
         job.wakeSignal?.();
         this.emit(this.snapshot(job));
       }
     }
+  }
+
+  private startTelemetry(job: OutgoingTransferJob): void {
+    this.stopTelemetry(job);
+    job.telemetryTimer = window.setInterval(() => {
+      this.tickTelemetry(job);
+    }, 250);
+  }
+
+  private stopTelemetry(job: OutgoingTransferJob): void {
+    if (job.telemetryTimer !== null) {
+      clearInterval(job.telemetryTimer);
+      job.telemetryTimer = null;
+    }
+  }
+
+  private tickTelemetry(job: OutgoingTransferJob): void {
+    if (job.status !== 'transferring' && job.status !== 'verifying') return;
+
+    let confirmedTotal = 0;
+    for (let i = 0; i < job.items.length; i++) {
+      const sz = job.items[i].size;
+      if (i < job.verifiedCount) {
+        confirmedTotal += sz;
+      } else {
+        const acked = Math.max(
+          job.ackOffsetByFile.get(i) ?? 0,
+          job.receivedByFile.get(i) ?? 0,
+        );
+        confirmedTotal += Math.min(sz, acked);
+      }
+    }
+
+    if (job.transportMode === 'lan-stream') {
+      const optimisticCap =
+        confirmedTotal > 0
+          ? confirmedTotal
+          : Math.min(job.totalBytes, job.completedPriorBytes + Math.min(job.relayUploadedOffset, 2 * 1024 * 1024));
+      job.displayedBytes = Math.min(
+        job.totalBytes,
+        Math.max(job.displayedBytes, confirmedTotal, optimisticCap),
+      );
+    } else {
+      const queuedTotal = this.totalTransferredBytes(job);
+      const buffered = job.transport.getBufferedAmount();
+      const wireDrained = Math.max(0, queuedTotal - buffered);
+      job.displayedBytes = Math.min(
+        job.totalBytes,
+        Math.max(job.displayedBytes, wireDrained, confirmedTotal),
+      );
+    }
+
+    const now = performance.now();
+    job.speedBps = job.speedMeter.record(job.displayedBytes, now);
+    const remaining = Math.max(0, job.totalBytes - job.displayedBytes);
+    job.etaSeconds = job.speedBps > 0 ? remaining / job.speedBps : null;
+    this.emit(this.snapshot(job));
   }
 
   private sumSizesBefore(job: OutgoingTransferJob, fileIndex: number): number {
@@ -328,6 +508,148 @@ export class TransferSender {
     return best;
   }
 
+  private launchSendLoop(job: OutgoingTransferJob): void {
+    if (job.transportMode === 'lan-stream' && job.streamNonce) {
+      void this.runRelaySendLoop(job);
+    } else {
+      void this.runSendLoop(job);
+    }
+  }
+
+  private getOrComputeFileHash(job: OutgoingTransferJob, fileIndex: number, file: File): Promise<string> {
+    const existing = job.fileHashCache.get(fileIndex);
+    if (existing) return existing;
+    const p = computeBlobBlockDigests(file, file.size, BLOCK_SIZE).then(finalizeBlockTreeHash);
+    job.fileHashCache.set(fileIndex, p);
+    return p;
+  }
+
+  private uploadViaXhr(
+    job: OutgoingTransferJob,
+    token: string,
+    file: File,
+    startOffset: number,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      job.activeXhr = xhr;
+      xhr.open('PUT', `/api/relay/${encodeURIComponent(token)}`, true);
+
+      xhr.upload.onprogress = (ev) => {
+        if (job.status === 'transferring') {
+          job.relayUploadedOffset = Math.min(file.size, startOffset + ev.loaded);
+        }
+      };
+
+      xhr.onload = () => {
+        if (job.activeXhr === xhr) job.activeXhr = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          job.relayUploadedOffset = file.size;
+          resolve();
+        } else if (job.status === 'paused' || job.status === 'cancelled') {
+          resolve();
+        } else {
+          reject(new Error(`高速直通上传失败 (HTTP ${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => {
+        if (job.activeXhr === xhr) job.activeXhr = null;
+        if (job.status === 'paused' || job.status === 'cancelled') {
+          resolve();
+        } else {
+          reject(new Error('高速直通网络连接中断'));
+        }
+      };
+
+      xhr.onabort = () => {
+        if (job.activeXhr === xhr) job.activeXhr = null;
+        resolve();
+      };
+
+      const body = startOffset > 0 ? file.slice(startOffset) : file;
+      xhr.send(body);
+    });
+  }
+
+  private waitForWakeSignal(job: OutgoingTransferJob, timeoutMs = 100): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (job.wakeSignal === done) job.wakeSignal = null;
+        resolve();
+      };
+      job.wakeSignal = done;
+      const timer = setTimeout(done, timeoutMs);
+    });
+  }
+
+  private async runRelaySendLoop(job: OutgoingTransferJob): Promise<void> {
+    if (job.loopRunning) {
+      job.restartLoopNeeded = true;
+      return;
+    }
+    job.loopRunning = true;
+
+    try {
+      do {
+        job.restartLoopNeeded = false;
+        while (job.status === 'transferring' && job.currentFileIndex < job.items.length) {
+          while (job.status === 'transferring' && job.currentFileIndex - job.verifiedCount >= 4) {
+            await this.waitForWakeSignal(job, 120);
+          }
+          if (job.status !== 'transferring') break;
+
+          const item = job.items[job.currentFileIndex];
+          const startOffset = Math.max(0, job.currentOffset);
+          const token = `${job.streamNonce}_${job.currentFileIndex}_${startOffset}`;
+          job.activeRelayToken = token;
+          job.relayUploadedOffset = startOffset;
+
+          const hashPromise =
+            job.relayMode === 'fetch'
+              ? this.getOrComputeFileHash(job, job.currentFileIndex, item.file)
+              : null;
+
+          await this.uploadViaXhr(job, token, item.file, startOffset);
+          if (job.status !== 'transferring') break;
+
+          const sha256 = hashPromise ? await hashPromise : 'stream-tls-verified';
+          if (job.status !== 'transferring') break;
+
+          job.transport.sendControl({
+            type: 'file_done',
+            transferId: job.transferId,
+            fileIndex: job.currentFileIndex,
+            sha256,
+          });
+
+          job.completedPriorBytes += item.size;
+          job.currentFileIndex += 1;
+          job.currentOffset = 0;
+          job.relayUploadedOffset = 0;
+          job.activeRelayToken = null;
+
+          if (job.currentFileIndex >= job.items.length) {
+            job.status = 'verifying';
+          }
+          this.tickTelemetry(job);
+        }
+      } while (job.restartLoopNeeded && job.status === 'transferring');
+    } catch (err) {
+      job.status = 'error';
+      job.speedBps = 0;
+      this.stopTelemetry(job);
+      job.errorMessage = err instanceof Error ? err.message : String(err);
+      this.emit(this.snapshot(job));
+    } finally {
+      job.loopRunning = false;
+    }
+  }
+
   private async runSendLoop(job: OutgoingTransferJob): Promise<void> {
     if (job.loopRunning) {
       job.restartLoopNeeded = true;
@@ -345,6 +667,7 @@ export class TransferSender {
             if (liveChannels.length === 0) {
               job.status = 'paused';
               job.speedBps = 0;
+              this.stopTelemetry(job);
               this.emit(this.snapshot(job));
               return;
             }
@@ -357,16 +680,16 @@ export class TransferSender {
           if (channels.length === 0) {
             job.status = 'paused';
             job.speedBps = 0;
+            this.stopTelemetry(job);
             this.emit(this.snapshot(job));
             return;
           }
 
           const chunkSize = Math.max(
             16384,
-            Math.min(240 * 1024, job.transport.getMaxMessageSize() - CHUNK_HEADER_BYTES - 1024),
+            Math.min(CHUNK_PAYLOAD_CAP, job.transport.getMaxMessageSize() - CHUNK_HEADER_BYTES - 512),
           );
 
-          // Align start offset to block boundary and compute prefix block digests if resuming
           const alignedStart = Math.floor(job.currentOffset / BLOCK_SIZE) * BLOCK_SIZE;
           job.currentOffset = alignedStart;
 
@@ -389,7 +712,6 @@ export class TransferSender {
             const blockBuf = await nextBlockPromise;
             if (job.status !== 'transferring') break;
 
-            // Prefetch next 2 MiB block while sending this block
             const nextStart = blockEnd;
             nextBlockPromise =
               nextStart < item.size
@@ -397,51 +719,32 @@ export class TransferSender {
                 : null;
 
             const blockBytes = new Uint8Array(blockBuf);
-            // Kick off hardware-accelerated SHA-256 on native thread in parallel with sending
             hashPromises.push(sha256Block(blockBytes));
 
-            // Select the parallel file channel with the lightest queue for this block
-            let selectedChannel: RTCDataChannel | null = null;
-            while (job.status === 'transferring') {
+            // Dynamic chunk-level striping across all open file channels across both RTCPeerConnections
+            let pos = blockStart;
+            while (job.status === 'transferring' && pos < blockEnd) {
               const liveChannels = job.transport.getFileChannels();
               if (liveChannels.length === 0) {
                 job.status = 'paused';
                 job.currentOffset = blockStart;
                 job.speedBps = 0;
+                this.stopTelemetry(job);
                 this.emit(this.snapshot(job));
                 return;
               }
+
+              const confirmed = Math.max(
+                job.ackOffsetByFile.get(job.currentFileIndex) ?? 0,
+                job.receivedByFile.get(job.currentFileIndex) ?? 0,
+              );
               const candidate = this.pickBestChannel(liveChannels);
-              const acked = job.ackOffsetByFile.get(job.currentFileIndex) ?? 0;
               if (
-                candidate &&
-                candidate.bufferedAmount <= PER_CHANNEL_HIGH_WATER &&
-                blockStart - acked < MAX_IN_FLIGHT_UNACKED_BYTES
+                !candidate ||
+                candidate.bufferedAmount > PER_CHANNEL_HIGH_WATER ||
+                pos - confirmed >= MAX_IN_FLIGHT_UNACKED_BYTES
               ) {
-                selectedChannel = candidate;
-                break;
-              }
-              await this.waitForAnyChannelDrain(job, liveChannels);
-            }
-
-            if (job.status !== 'transferring' || !selectedChannel) {
-              job.currentOffset = blockStart;
-              break;
-            }
-
-            // Stream all chunks of this 2 MiB block onto selectedChannel without crossing block boundaries
-            let pos = blockStart;
-            while (job.status === 'transferring' && pos < blockEnd) {
-              if (selectedChannel.readyState !== 'open') {
-                job.status = 'paused';
-                job.currentOffset = blockStart;
-                job.speedBps = 0;
-                this.emit(this.snapshot(job));
-                return;
-              }
-
-              if (selectedChannel.bufferedAmount > PER_CHANNEL_HIGH_WATER * 1.5) {
-                await this.waitForAnyChannelDrain(job, [selectedChannel]);
+                await this.waitForAnyChannelDrain(job, liveChannels);
                 continue;
               }
 
@@ -454,7 +757,7 @@ export class TransferSender {
                 pos,
                 blockBytes.subarray(relStart, relEnd),
               );
-              selectedChannel.send(frame);
+              candidate.send(frame);
               pos = end;
               job.currentOffset = pos;
             }
@@ -462,19 +765,6 @@ export class TransferSender {
             if (job.status !== 'transferring') {
               job.currentOffset = blockStart;
               break;
-            }
-
-            const now = performance.now();
-            if (now - job.lastSpeedTickAt >= 200) {
-              const totalSent = this.totalTransferredBytes(job);
-              const dt = (now - job.lastSpeedTickAt) / 1000;
-              const instBps = dt > 0 ? (totalSent - job.lastSpeedBytes) / dt : 0;
-              job.speedBps = job.speedBps === 0 ? instBps : job.speedBps * 0.6 + instBps * 0.4;
-              const remaining = Math.max(0, job.totalBytes - totalSent);
-              job.etaSeconds = job.speedBps > 0 ? remaining / job.speedBps : null;
-              job.lastSpeedTickAt = now;
-              job.lastSpeedBytes = totalSent;
-              this.emit(this.snapshot(job));
             }
 
             blockStart = blockEnd;
@@ -501,12 +791,13 @@ export class TransferSender {
           if (job.currentFileIndex >= job.items.length) {
             job.status = 'verifying';
           }
-          this.emit(this.snapshot(job));
+          this.tickTelemetry(job);
         }
       } while (job.restartLoopNeeded && job.status === 'transferring');
     } catch (err) {
       job.status = 'error';
       job.speedBps = 0;
+      this.stopTelemetry(job);
       job.errorMessage = err instanceof Error ? err.message : String(err);
       this.emit(this.snapshot(job));
     } finally {
@@ -536,7 +827,7 @@ export class TransferSender {
         ch.addEventListener('bufferedamountlow', done, { once: true });
         ch.addEventListener('close', done, { once: true });
       }
-      const timer = setTimeout(done, 80);
+      const timer = setTimeout(done, 16);
     });
   }
 
@@ -552,6 +843,8 @@ export class TransferSender {
       transferId: job.transferId,
       direction: 'send',
       peerId: job.transport.peerId,
+      transportMode: job.transportMode,
+      canPause: !(job.transportMode === 'lan-stream' && job.relayMode === 'native'),
       isFolder: job.isFolder,
       title,
       files: job.items.map((item, index) => ({
@@ -563,7 +856,7 @@ export class TransferSender {
         fingerprint: item.fingerprint,
       })),
       currentFileIndex: job.currentFileIndex,
-      bytesTransferred: Math.min(job.totalBytes, this.totalTransferredBytes(job)),
+      bytesTransferred: job.status === 'completed' ? job.totalBytes : Math.min(job.totalBytes, job.displayedBytes),
       totalBytes: job.totalBytes,
       speedBps: job.speedBps,
       etaSeconds: job.etaSeconds,

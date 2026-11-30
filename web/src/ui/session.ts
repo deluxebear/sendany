@@ -59,6 +59,8 @@ export class SessionView {
   private messages: ChatMessageItem[] = [];
   private celebratedIds = new Set<string>();
   private renderedStructurePeerId: string | null = null;
+  private lastTransferStructureSig = '';
+  private lastChatRenderSig = '';
   private readonly waveform = new ThroughputWaveform();
   private pendingAttachments: Array<{ item: OutgoingFileItem; previewUrl: string | null }> = [];
 
@@ -108,6 +110,8 @@ export class SessionView {
 
     if (!peer) {
       this.renderedStructurePeerId = null;
+      this.lastTransferStructureSig = '';
+      this.lastChatRenderSig = '';
       this.clearPendingAttachments();
       this.waveform.reset();
       this.renderPlaceholder();
@@ -116,6 +120,8 @@ export class SessionView {
 
     if (peerChanged) {
       this.renderedStructurePeerId = peer.id;
+      this.lastTransferStructureSig = '';
+      this.lastChatRenderSig = '';
       this.clearPendingAttachments();
       this.waveform.reset();
       this.renderFullSession();
@@ -377,9 +383,18 @@ export class SessionView {
       this.waveform.pushSample(totalSpeed);
     }
 
+    const latestMode = (active[active.length - 1] ?? this.transfers[this.transfers.length - 1])?.transportMode ?? 'webrtc';
+    const isLan = latestMode === 'lan-stream';
     speedEl.textContent = active.length > 0 ? `${formatBytes(totalSpeed)}/s` : '直传校验完成';
     peakEl.textContent = `峰值 ${formatBytes(this.waveform.getPeakBps())}/s`;
     channelsEl.dataset.active = active.length > 0 ? 'true' : 'false';
+    if (channelsEl.dataset.mode !== latestMode) {
+      channelsEl.dataset.mode = latestMode;
+      channelsEl.title = isLan ? '局域网高速直通（HTTPS 内核 TCP 流式管道）' : '4 路并发 WebRTC DataChannel';
+      channelsEl.innerHTML = isLan
+        ? '<span class="telemetry-lan-tag">⚡ LAN TCP</span>'
+        : '<i></i><i></i><i></i><i></i>';
+    }
     this.waveform.draw(canvas);
   }
 
@@ -430,33 +445,51 @@ export class SessionView {
     if (!listEl) return;
 
     if (this.transfers.length === 0) {
+      this.lastTransferStructureSig = '';
       listEl.innerHTML = '';
       return;
     }
+
+    const structureSig = this.transfers
+      .map(
+        (t) =>
+          `${t.transferId}:${t.status}:${t.direction}:${t.transportMode ?? 'webrtc'}:${t.canPause !== false ? 1 : 0}:${Boolean(t.downloadFile)}:${Boolean(t.cleanupHandle)}`,
+      )
+      .join('|');
+
+    if (structureSig === this.lastTransferStructureSig) {
+      // Fast in-place update: avoids tearing down DOM & listeners 4x/sec during 100+ MB/s transfers.
+      for (const t of this.transfers) {
+        const row = listEl.querySelector<HTMLElement>(`.transfer-row[data-tid="${CSS.escape(t.transferId)}"]`);
+        if (!row) continue;
+        const pct =
+          t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
+        const statusText = this.formatTransferStatusText(t);
+        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速直通' : '🔗 P2P';
+        const metaEl = row.querySelector<HTMLElement>('.transfer-meta');
+        if (metaEl) {
+          metaEl.textContent = `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
+        }
+        const trackEl = row.querySelector<HTMLElement>('.progress-track');
+        if (trackEl) {
+          trackEl.setAttribute('aria-valuenow', String(pct));
+        }
+        const fillEl = row.querySelector<HTMLElement>('.progress-fill');
+        if (fillEl) {
+          fillEl.style.width = `${pct}%`;
+        }
+      }
+      return;
+    }
+    this.lastTransferStructureSig = structureSig;
 
     listEl.innerHTML = this.transfers
       .map((t) => {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const dirText = t.direction === 'send' ? '发送' : '接收';
-        const statusText =
-          t.status === 'waiting_accept'
-            ? t.direction === 'send'
-              ? '等待对方同意接收'
-              : '等待你点击同意保存'
-            : t.status === 'transferring'
-              ? `${formatBytes(t.speedBps)}/s · 剩余 ${formatDuration(t.etaSeconds)}`
-              : t.status === 'paused'
-                ? '已暂停，可随时恢复'
-                : t.status === 'verifying'
-                  ? '正在完成 SHA-256 校验'
-                  : t.status === 'completed'
-                    ? (t.sinkSummary ? `${t.sinkSummary} · SHA-256 校验通过` : '已完成且 SHA-256 校验通过')
-                    : t.status === 'rejected'
-                      ? '对方已拒绝接收'
-                      : t.status === 'cancelled'
-                        ? '已取消'
-                        : t.errorMessage || '传输异常';
+        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速直通' : '🔗 P2P';
+        const statusText = this.formatTransferStatusText(t);
 
         let buttons = '';
         if (t.status === 'waiting_accept' && t.direction === 'receive') {
@@ -465,8 +498,12 @@ export class SessionView {
             <button type="button" class="btn btn-danger-soft" data-tact="reject" data-tid="${escapeHtml(t.transferId)}">拒绝</button>
           `;
         } else if (t.status === 'transferring') {
+          const pauseBtn =
+            t.canPause !== false
+              ? `<button type="button" class="btn btn-soft" data-tact="pause" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">暂停</button>`
+              : '';
           buttons = `
-            <button type="button" class="btn btn-soft" data-tact="pause" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">暂停</button>
+            ${pauseBtn}
             <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">取消</button>
           `;
         } else if (t.status === 'paused') {
@@ -503,7 +540,7 @@ export class SessionView {
                   <span>${dirText}：${escapeHtml(t.title)}</span>
                 </div>
                 <div class="transfer-meta tabular">
-                  ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${escapeHtml(statusText)}
+                  ${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${escapeHtml(statusText)}
                 </div>
               </div>
               <div class="transfer-controls">${buttons}</div>
@@ -557,9 +594,38 @@ export class SessionView {
     });
   }
 
+  private formatTransferStatusText(t: TransferProgressSnapshot): string {
+    return t.status === 'waiting_accept'
+      ? t.direction === 'send'
+        ? '等待对方同意接收'
+        : '等待你点击同意保存'
+      : t.status === 'transferring'
+        ? `${formatBytes(t.speedBps)}/s · 剩余 ${formatDuration(t.etaSeconds)}`
+        : t.status === 'paused'
+          ? '已暂停，可随时恢复'
+          : t.status === 'verifying'
+            ? '正在完成 SHA-256 校验'
+            : t.status === 'completed'
+              ? t.transportMode === 'lan-stream' && t.canPause === false
+                ? (t.sinkSummary ? `${t.sinkSummary} · HTTPS 流式直下完成` : '已完成高速流式传输')
+                : (t.sinkSummary ? `${t.sinkSummary} · SHA-256 校验通过` : '已完成且 SHA-256 校验通过')
+              : t.status === 'rejected'
+                ? '对方已拒绝接收'
+                : t.status === 'cancelled'
+                  ? '已取消'
+                  : t.errorMessage || '传输异常';
+  }
+
   private renderMessages(): void {
     const feedEl = this.container.querySelector<HTMLElement>('#chat-feed');
     if (!feedEl) return;
+
+    const lastMsg = this.messages[this.messages.length - 1];
+    const chatSig = `${this.messages.length}:${lastMsg?.id ?? ''}:${this.transfers.length > 0 ? 1 : 0}`;
+    if (chatSig === this.lastChatRenderSig) {
+      return;
+    }
+    this.lastChatRenderSig = chatSig;
 
     if (this.messages.length === 0 && this.transfers.length === 0) {
       feedEl.innerHTML = `

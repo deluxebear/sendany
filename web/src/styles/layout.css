@@ -167,7 +167,41 @@
   border: 1px solid var(--accent-border);
   font-size: var(--text-sm);
   font-weight: 700;
+  white-space: nowrap;
   transition: background-color 150ms ease-out, transform 150ms ease-out;
+}
+
+.transport-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-height: 2.2rem;
+  padding: 0.3rem 0.72rem;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+}
+
+.transport-pill-btn[data-mode='lan-stream'] {
+  background-color: var(--mint-tint);
+  color: var(--mint);
+  border: 1px solid var(--mint-border);
+}
+
+.transport-pill-btn[data-mode='webrtc'] {
+  background-color: var(--bg-soft);
+  color: var(--ink-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.transport-pill-btn:hover {
+  filter: brightness(0.97);
+}
+
+.transport-pill-btn:active {
+  transform: scale(0.97);
 }
 
 .room-pill-btn:hover {
@@ -836,6 +870,17 @@
   background: var(--mint);
 }
 
+.telemetry-lan-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-pill);
+  background: var(--mint-tint);
+  color: var(--mint);
+  border: 1px solid var(--mint-border);
+  white-space: nowrap;
+}
+
 .waveform-canvas {
   width: 100%;
   height: 44px;
@@ -1226,20 +1271,24 @@
     height: 1.55rem;
   }
 
-  .self-rename-btn {
-    max-width: 7.2rem;
-    padding: 0.22rem 0.5rem;
-    gap: 0.25rem;
-  }
-
   .topbar-actions {
-    gap: 0.28rem;
+    gap: 0.24rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .topbar-actions .btn,
-  .room-pill-btn {
-    padding: 0.3rem 0.55rem;
+  .room-pill-btn,
+  .transport-pill-btn {
+    padding: 0.26rem 0.48rem;
     min-height: 2.05rem;
+    font-size: 0.76rem;
+  }
+
+  .self-rename-btn {
+    max-width: 6rem;
+    padding: 0.22rem 0.45rem;
+    gap: 0.25rem;
   }
 
   .install-btn-label {

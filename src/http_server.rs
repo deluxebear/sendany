@@ -1,11 +1,16 @@
 use crate::assets::serve_embedded_asset;
 use crate::auth::AuthState;
+use crate::relay::RelayState;
 use crate::signaling::SignalingState;
 use axum::{
-    extract::{ws::rejection::WebSocketUpgradeRejection, ConnectInfo, State, WebSocketUpgrade},
-    http::{header, Extensions, HeaderMap, StatusCode},
+    body::Body,
+    extract::{
+        ws::rejection::WebSocketUpgradeRejection, ConnectInfo, DefaultBodyLimit, Path, State,
+        WebSocketUpgrade,
+    },
+    http::{header, Extensions, HeaderMap, StatusCode, Uri},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use hyper::body::Incoming;
@@ -27,6 +32,7 @@ pub struct IceServerConfig {
 #[derive(Clone)]
 pub struct AppState {
     pub signaling: SignalingState,
+    pub relay: RelayState,
     pub auth: AuthState,
     pub ice_servers: Vec<IceServerConfig>,
     pub https_url: String,
@@ -57,6 +63,14 @@ pub fn build_main_router(state: AppState) -> Router {
     Router::new()
         .route("/api/config", get(get_config))
         .route("/api/auth", post(post_auth))
+        .route(
+            "/api/relay/{token}",
+            put(relay_upload)
+                .get(relay_download)
+                .delete(relay_cancel)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/api/relay/{token}/progress", get(relay_progress))
         .route("/ca.crt", get(download_ca_cert))
         .route("/ws", get(ws_handler))
         .fallback(serve_embedded_asset)
@@ -101,6 +115,69 @@ async fn post_auth(
             .body(r#"{"ok":false}"#.into())
             .unwrap()
     }
+}
+
+async fn relay_upload(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if !state.auth.is_authorized(&headers) {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body("Unauthorized".into())
+            .unwrap();
+    }
+    let content_length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+    state.relay.handle_upload(token, content_length, body).await
+}
+
+async fn relay_download(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !state.auth.is_authorized(&headers) {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body("Unauthorized".into())
+            .unwrap();
+    }
+    let query = RelayState::parse_download_query(uri.query());
+    state.relay.handle_download(token, query).await
+}
+
+async fn relay_progress(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.auth.is_authorized(&headers) {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body("Unauthorized".into())
+            .unwrap();
+    }
+    state.relay.handle_progress(token).await
+}
+
+async fn relay_cancel(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.auth.is_authorized(&headers) {
+        return Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body("Unauthorized".into())
+            .unwrap();
+    }
+    state.relay.handle_cancel(token).await
 }
 
 async fn download_ca_cert(State(state): State<AppState>) -> Response {
@@ -290,6 +367,7 @@ pub async fn serve_tls_router(
                         continue;
                     }
                 };
+                let _ = tcp_stream.set_nodelay(true);
                 let acceptor = acceptor.clone();
                 let app = router.clone();
 

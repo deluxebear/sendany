@@ -201,6 +201,15 @@ export class RtcManager {
         },
         getFileChannels: () =>
           entry.fileChannels.filter((ch): ch is RTCDataChannel => ch !== null && ch.readyState === 'open'),
+        getBufferedAmount: () => {
+          let total = 0;
+          for (const ch of entry.fileChannels) {
+            if (ch && ch.readyState === 'open') {
+              total += ch.bufferedAmount;
+            }
+          }
+          return total;
+        },
         getMaxMessageSize: () => pc.sctp?.maxMessageSize || 65536,
       },
     };
@@ -304,12 +313,12 @@ export class RtcManager {
     this.attachControlChannel(entry, control);
 
     for (let i = 0; i < FILE_CHANNEL_COUNT; i++) {
-      const ch = pc.createDataChannel(`file-${i}`, {
+      const fileCh = pc.createDataChannel(`file-${i}`, {
         ordered: true,
         negotiated: true,
         id: i + 1,
       });
-      this.attachFileChannel(entry, i, ch);
+      this.attachFileChannel(entry, i, fileCh);
     }
 
     return entry;

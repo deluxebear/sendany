@@ -46,6 +46,17 @@
         <div class="topbar-actions">
           <button type="button" class="btn btn-ghost btn-icon" id="btn-scheme-toggle" aria-label="切换浅色或深色主题" title="切换浅色 / 深色主题"></button>
           <button type="button" class="btn btn-ghost btn-icon" id="btn-sound-toggle" aria-label="切换触觉提示音" title="开启 / 静音提示音" aria-pressed="true"></button>
+          <button
+            type="button"
+            class="transport-pill-btn"
+            id="btn-transport-mode"
+            data-mode="lan-stream"
+            aria-pressed="true"
+            title="当前：局域网高速直通（HTTPS 内核 TCP + 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P"
+          >
+            <span class="transport-pill-icon" aria-hidden="true">⚡</span>
+            <span class="transport-pill-label">高速直通</span>
+          </button>
           <button type="button" class="room-pill-btn" id="btn-qr-share">扫码加入</button>
           <button type="button" class="btn btn-soft" id="btn-install-app">安装应用</button>
           <button type="button" class="btn btn-ghost btn-icon" id="btn-help" aria-label="证书与传输说明">?</button>
@@ -142,7 +153,7 @@
           <button type="button" class="btn btn-ghost btn-icon" id="help-dialog-close" aria-label="关闭">×</button>
         </div>
         <p class="dialog-desc">
-          所有文件与文本均通过 4 通道 WebRTC DataChannel 在两台终端之间加密直传，绝不经过服务器中转。
+          默认启用「⚡ 高速直通」：文件走局域网 HTTPS/TCP 内存零落盘流式管道（≤8 MB 内存背压、0 字节落盘），让 macOS / iPhone / Linux 吃满 Wi-Fi 带宽；也可点击顶部按钮随时切换为「纯 WebRTC P2P」（文件不经服务端管道）。
         </p>
         <div style="display:flex;flex-direction:column;gap:0.65rem;" id="help-ca-section">
           <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-primary">下载本地根证书 (sendany-ca.crt)</a>
