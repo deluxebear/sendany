@@ -9,8 +9,8 @@ use axum::{
     Json, Router,
 };
 use hyper::body::Incoming;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
+use hyper::server::conn::http1;
+use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -303,8 +303,11 @@ pub async fn serve_tls_router(
                         req.extensions_mut().insert(ConnectInfo(remote_addr));
                         async move { app.call(req).await }
                     });
-                    let builder = AutoServerBuilder::new(TokioExecutor::new());
-                    if let Err(err) = builder.serve_connection_with_upgrades(io, service).await {
+                    if let Err(err) = http1::Builder::new()
+                        .serve_connection(io, service)
+                        .with_upgrades()
+                        .await
+                    {
                         tracing::debug!("HTTPS connection closed: {err}");
                     }
                 });

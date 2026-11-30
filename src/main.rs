@@ -22,12 +22,18 @@ use tokio::sync::watch;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "sendany=info,warn".into()),
-        )
-        .init();
+    let max_level = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|val| match val.trim().to_ascii_lowercase().as_str() {
+            "trace" => Some(tracing::Level::TRACE),
+            "debug" => Some(tracing::Level::DEBUG),
+            "info" => Some(tracing::Level::INFO),
+            "warn" | "warning" => Some(tracing::Level::WARN),
+            "error" => Some(tracing::Level::ERROR),
+            _ => None,
+        })
+        .unwrap_or(tracing::Level::INFO);
+    tracing_subscriber::fmt().with_max_level(max_level).init();
 
     let cli = Cli::parse();
     let net_info = network::discover_lan_ipv4s();
