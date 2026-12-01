@@ -1,31 +1,164 @@
-# SendAny · 局域网 P2P 大文件与文本直传
+# SendAny
 
-SendAny 是一个基于 **Rust (Axum + Rustls + WebRTC 信令)** 构建的单二进制局域网点对点直传工具：
+**English** | [简体中文](./README.zh-CN.md)
 
-- **严格终端直连**：Rust 服务端仅负责网页静态资源托管、本地 HTTPS 证书引导与 WebSocket 信令（发现、房间、SDP/ICE 交换）。**所有文件分片和文本消息均通过 WebRTC DataChannel 在两台终端之间加密直传，绝不经过 Rust 服务。**
-- **跨端大文件流式落盘**：桌面端优先使用 File System Access API 直接流式写盘；iOS Safari / Firefox / 移动端自动使用 OPFS Web Worker 流式写盘，文件夹自动流式打包为 STORE 模式 ZIP，防止大文件撑爆浏览器内存。
-- **内置本地 CA 与双端口引导**：首次启动自动生成持久化 Root CA 并签发包含本机所有局域网 IP SAN 的服务器证书，提供 HTTP 引导页与 `/ca.crt` 一键下载，终端启动自动输出接入二维码。
-- **生动可安装的 PWA 界面**：支持桌面 Chrome/Edge 与 iOS/Android 添加到主屏幕，提供发送纸飞机、带翅膀包裹进度条、SHA-256 校验彩带等流畅交互动效，并完整支持中文输入法安全回车发送。
+[![Release](https://img.shields.io/github/v/release/deluxebear/sendany?display_name=tag)](https://github.com/deluxebear/sendany/releases/latest)
+[![CI](https://github.com/deluxebear/sendany/actions/workflows/ci.yml/badge.svg)](https://github.com/deluxebear/sendany/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-## 快速运行
+SendAny is a **single-binary** LAN file and message transfer tool built with **Rust (Axum + Rustls + WebSocket)** and an embedded **TypeScript / WebRTC** web app. Start one executable on your machine, scan the terminal QR code (or open the LAN URL on any browser or mobile device), and transfer large files, folders, images, and text across devices on the same network.
+
+---
+
+## Features
+
+- **Single Static Binary**: All web UI assets (`web/dist`) are embedded at compile time via `rust-embed`—no Node.js runtime, reverse proxy, or external database required.
+- **Dual-Mode Transfer with Receiver Negotiation**:
+  - **⚡ LAN Relay (Zero-Disk Stream)**: Streams chunks directly in memory over WebSocket via the local Rust server without touching server disk—great when mDNS/ICE firewall rules block direct WebRTC or when you want effortless multi-device LAN compatibility.
+  - **🔗 Pure WebRTC P2P**: Encrypted peer-to-peer DataChannel directly between browsers once signaling completes; the Rust server only handles discovery and SDP/ICE exchange.
+  - **Per-Transfer Mode Selection**: Choose the preferred transport mode when sending and let the receiver confirm or negotiate.
+- **Large File & Folder Streaming**:
+  - Multi-file selection (sent sequentially in a batch) and full folder transfers packaged on-the-fly as streaming **STORE-mode ZIP** archives without exhausting browser RAM.
+  - Uses the **File System Access API** on supported desktop browsers to stream directly to disk, and automatically falls back to an **OPFS Web Worker** stream (with 120-second / `pagehide` auto-cleanup) on Safari, iOS, and Firefox.
+  - End-to-end **SHA-256** integrity verification for every transferred file.
+- **Chat, Clipboard & Local Persistence**:
+  - Send text messages, paste screenshots/images directly (`Ctrl+V` / `Cmd+V`), preview image thumbnails, toggle **Auto-Accept**, and keep message & transfer history saved locally in `localStorage` with quick file-location hints.
+- **Built-in Local CA & Onboarding**:
+  - First launch generates a persistent local Root CA and signs a server certificate covering detected LAN IPs (plus custom `--san` entries).
+  - Serves an HTTP onboarding page (`--http-port`, default `8080`) with one-tap `/ca.crt` download and prints a join **QR code** directly in the terminal.
+  - Optional shared access password (`--password`) protects both configuration APIs and WebSocket signaling; private room codes keep transfers isolated.
+- **Bilingual UI & Installable PWA**:
+  - Built-in **English** and **简体中文** interface with automatic browser-language detection and instant manual switching (stored in `localStorage`), plus installable PWA support.
+
+---
+
+## Installation
+
+### Quick Install (`curl | bash`) — Linux & macOS
+
+Install the latest release binary directly into `/usr/local/bin` (if writable/root) or `~/.local/bin`, with automatic OS/architecture detection and `SHA256SUMS.txt` verification:
 
 ```bash
-# 先构建前端静态资源（会被 rust-embed 内嵌进 Rust 二进制）
+curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+```
+
+Optional environment variables:
+
+```bash
+# Install a specific release tag
+SENDANY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+
+# Install to a custom directory
+SENDANY_INSTALL_DIR=/usr/local/bin curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+```
+
+Prefer inspecting the script before running it?
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh
+less install.sh
+bash install.sh
+```
+
+### Prebuilt Binaries (GitHub Releases)
+
+Download archives directly from the [GitHub Releases](https://github.com/deluxebear/sendany/releases/latest) page:
+
+| Platform | Architecture | Archive |
+| :--- | :--- | :--- |
+| Linux | x86_64 | `sendany-linux-x86_64.tar.gz` |
+| Linux | aarch64 (ARM64) | `sendany-linux-aarch64.tar.gz` |
+| macOS | Apple Silicon (arm64) | `sendany-macos-aarch64.tar.gz` |
+| macOS | Intel (x86_64) | `sendany-macos-x86_64.tar.gz` |
+| Windows | x86_64 | `sendany-windows-x86_64.zip` |
+
+Verify checksums after downloading (`SHA256SUMS.txt` is attached to every release):
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf sendany-linux-x86_64.tar.gz
+./sendany --version
+```
+
+### Build from Source
+
+Prerequisites: **Node.js 20+**, **pnpm**, and **Rust (stable)**.
+
+```bash
+git clone https://github.com/deluxebear/sendany.git
+cd sendany
+
+# 1. Build the embedded web frontend first
 cd web && pnpm install && pnpm run build && cd ..
 
-# 编译并启动 Rust 服务
-cargo run --release
+# 2. Compile the release binary
+cargo build --release
+
+# 3. Run SendAny
+./target/release/sendany
 ```
 
-常用启动参数：
+---
+
+## Quick Start
+
+Start the server on your host machine:
 
 ```bash
-# 指定端口与局域网访问口令
-./target/release/sendany --https-port 8443 --http-port 8080 --password mysecret
-
-# 自定义 STUN 服务器（默认留空，纯离线局域网直连）
-./target/release/sendany --stun stun:stun.example.org:3478
-
-# 外部反向代理负责 HTTPS 时关闭内置 TLS
-./target/release/sendany --no-tls --https-port 8080
+sendany
 ```
+
+On startup, SendAny prints:
+- The primary **HTTPS URL** (default port `8443`) and a scannable **QR code** in the terminal.
+- The auxiliary **HTTP onboarding URL** (default port `8080`), which lets mobile devices easily download `/ca.crt` and trust the local LAN certificate.
+
+Common launch examples:
+
+```bash
+# Custom ports and shared LAN password
+sendany --https-port 8443 --http-port 8080 --password mysecret
+
+# Add a custom STUN server (empty by default for strictly offline LAN use)
+sendany --stun stun:stun.example.org:3478
+
+# Disable built-in TLS when running behind an external HTTPS reverse proxy
+sendany --no-tls --https-port 8080 --http-port 0
+```
+
+---
+
+## CLI Flags & Environment Variables
+
+All CLI options can also be configured via environment variables:
+
+| CLI Flag | Environment Variable | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--bind` | `SENDANY_BIND` | `0.0.0.0` | Listen address. |
+| `--https-port` | `SENDANY_HTTPS_PORT` | `8443` | Primary HTTPS server port (serves HTTP when `--no-tls` is set). |
+| `--http-port` | `SENDANY_HTTP_PORT` | `8080` | Auxiliary HTTP onboarding & `/ca.crt` download port (`0` disables). |
+| `--no-tls` | `SENDANY_NO_TLS` | `false` | Disable built-in HTTPS (for external reverse-proxy TLS termination). |
+| `--tls-cert` | `SENDANY_TLS_CERT` | — | Path to an external TLS certificate (PEM). |
+| `--tls-key` | `SENDANY_TLS_KEY` | — | Path to an external TLS private key (PEM). |
+| `--data-dir` | `SENDANY_DATA_DIR` | `~/.config/sendany` | Directory for persistent CA certificates and runtime data. |
+| `--password` | `SENDANY_PASSWORD` | — | Optional shared password protecting web config and signaling. |
+| `--stun` | `SENDANY_STUN` | — | Custom STUN server URL (repeatable; empty for offline LAN). |
+| `--san` | `SENDANY_SAN` | — | Extra SAN domain or IP for self-signed cert generation (repeatable). |
+
+---
+
+## Automated Releases (GitHub Actions)
+
+Releases are automated with [`.github/workflows/release.yml`](./.github/workflows/release.yml):
+
+1. Tag a commit matching `v*` and push it to GitHub:
+   ```bash
+   git tag -a v0.1.0 -m "Release v0.1.0"
+   git push origin v0.1.0
+   ```
+2. GitHub Actions builds and tests the web frontend (`web/dist`), cross-compiles binaries for Linux (`x86_64`, `aarch64`), macOS (`aarch64`, `x86_64`), and Windows (`x86_64`), generates `SHA256SUMS.txt`, and publishes a GitHub Release automatically.
+
+---
+
+## License
+
+Licensed under the [MIT License](./LICENSE).
