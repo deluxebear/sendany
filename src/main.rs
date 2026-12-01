@@ -187,9 +187,9 @@ fn print_startup_banner(
     println!(
         "  网络模式   : {}",
         if has_stun {
-            "局域网高速中转（本机内存零落盘流式管道）+ WebRTC P2P（含自定义 STUN）"
+            "局域网高速中转（中转服务器内存零落盘流式管道）+ WebRTC P2P（含自定义 STUN）"
         } else {
-            "局域网高速中转（本机内存零落盘流式管道）+ 纯 WebRTC P2P 可切换"
+            "局域网高速中转（中转服务器内存零落盘流式管道）+ 纯 WebRTC P2P 可切换"
         }
     );
 

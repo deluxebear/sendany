@@ -40,6 +40,7 @@
             <button type="button" role="radio" class="theme-chip" data-theme-pick="orbit" aria-checked="true" title="液态星座空间场">星座</button>
             <button type="button" role="radio" class="theme-chip" data-theme-pick="tactile" aria-checked="false" title="精密触感工业台">工业</button>
             <button type="button" role="radio" class="theme-chip" data-theme-pick="radar" aria-checked="false" title="深空雷达指挥舱">雷达</button>
+            <button type="button" role="radio" class="theme-chip" data-theme-pick="arcade" aria-checked="false" title="星际速递游戏化街机界面">游戏</button>
           </div>
         </div>
 
@@ -52,7 +53,7 @@
             id="btn-transport-mode"
             data-mode="lan-stream"
             aria-pressed="true"
-            title="当前：局域网高速中转（本机服务 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P"
+            title="当前：局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P"
           >
             <span class="transport-pill-icon" aria-hidden="true">⚡</span>
             <span class="transport-pill-label">高速中转</span>
@@ -153,7 +154,7 @@
           <button type="button" class="btn btn-ghost btn-icon" id="help-dialog-close" aria-label="关闭">×</button>
         </div>
         <p class="dialog-desc">
-          默认启用「⚡ 高速中转」：经本机服务 HTTPS/TCP 内存零落盘流式管道转发（≤8 MB 内存背压、0 字节落盘），让 macOS / iPhone / Linux 吃满 Wi-Fi 带宽；也可点击顶部按钮随时切换为「🔗 纯 P2P」（纯 WebRTC 端到端直连，文件不经过本机服务）。实际传输通道以发送方当前所选模式为准。
+          默认启用「⚡ 高速中转」：经中转服务器 HTTPS/TCP 内存零落盘流式管道转发（≤8 MB 内存背压、0 字节落盘），让 macOS / iPhone / Linux 吃满 Wi-Fi 带宽；也可点击顶部按钮随时切换为「🔗 纯 P2P」（纯 WebRTC 端到端直连，文件不经过中转服务器）。实际传输通道以发送方当前所选模式为准。
         </p>
         <div style="display:flex;flex-direction:column;gap:0.65rem;" id="help-ca-section">
           <a href="/ca.crt" download="sendany-ca.crt" class="btn btn-primary">下载本地根证书 (sendany-ca.crt)</a>

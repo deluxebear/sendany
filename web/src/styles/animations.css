@@ -148,6 +148,41 @@ dialog::backdrop {
     }
   }
 
+  .arcade-grade-pill[data-grade='S'],
+  .arcade-grade-pill[data-grade='SSS'] {
+    animation: arcade-rank-pulse 0.65s ease-in-out infinite alternate;
+  }
+
+  @keyframes arcade-rank-pulse {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(1.05);
+    }
+  }
+
+  .relay-hub-node[data-active='true'] .relay-hub-leds i:nth-child(1) {
+    opacity: 1;
+    animation: led-blink 0.36s ease-in-out infinite alternate;
+  }
+
+  .relay-hub-node[data-active='true'] .relay-hub-leds i:nth-child(2) {
+    opacity: 1;
+    animation: led-blink 0.36s ease-in-out 0.18s infinite alternate;
+  }
+
+  @keyframes led-blink {
+    from {
+      opacity: 0.35;
+      transform: scale(0.85);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1.15);
+    }
+  }
+
   .peer-card.is-drop-target .peer-avatar {
     animation: mascot-wiggle 440ms ease-in-out infinite alternate;
   }

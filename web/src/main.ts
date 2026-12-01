@@ -25,6 +25,7 @@ import { renderInstallIconSvg, renderSchemeIconSvg, renderSoundIconSvg } from '.
 import { LobbyView } from './ui/lobby';
 import { renderQrSvg } from './ui/qr';
 import { SessionView, type ChatMessageItem } from './ui/session';
+import { ArcadeStatsManager } from './ui/arcade-stats';
 import { SoundEngine } from './ui/sound';
 import { ThemeManager, type ThemeStyle } from './ui/theme';
 import { ToastManager } from './ui/toast';
@@ -42,6 +43,10 @@ const STORAGE_TRANSPORT_MODE_KEY = 'sendany_transport_mode';
 const toast = new ToastManager();
 const themeManager = new ThemeManager();
 const sound = new SoundEngine();
+const arcadeStats = new ArcadeStatsManager();
+const transferPeakSpeeds = new Map<string, number>();
+const rewardedTransfers = new Set<string>();
+const rewardTextByTransfer = new Map<string, string>();
 
 const appShell = document.getElementById('app-shell')!;
 const lobbyPanel = document.getElementById('lobby-panel')!;
@@ -193,6 +198,7 @@ const lobbyView = new LobbyView(lobbyPanel, {
   onOpenRoomQr: () => openRoomQrModal(),
   onLeaveRoom: () => switchRoom('lobby'),
   onClickSelf: () => openRenameModal(),
+  onClickRelayHub: () => helpDialog.showModal(),
   onHoverPeer: () => sound.playHoverLock(themeManager.getTheme()),
   onCancelArmedClipboard: () => clearArmedClipboard(),
 });
@@ -239,9 +245,9 @@ const sessionView = new SessionView(sessionPanel, {
   onCopySuccess: () => {
     void toast.show('文本已复制到剪贴板', 'success', 2200);
   },
-  onTransferCompleted: (peerId) => {
+  onTransferCompleted: (peerId, transferId) => {
     sound.playComplete(themeManager.getTheme());
-    lobbyView.emitArrival(peerId);
+    lobbyView.emitArrival(peerId, rewardTextByTransfer.get(transferId));
   },
   getPeerTargetElement: (peerId) => lobbyView.getPeerCardElement(peerId),
 });
@@ -340,7 +346,7 @@ function showNextIncomingModal(): void {
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
   const senderName = peers.find((p) => p.id === offer.peerId)?.name || '局域网设备';
-  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速中转（本机内存零落盘）' : '纯 WebRTC 点对点直连';
+  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速中转（中转服务器内存零落盘）' : '纯 WebRTC 点对点直连';
   incomingDesc.textContent = `${senderName} 想通过${viaLabel}向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
 
   selectedPeerId = offer.peerId;
@@ -443,9 +449,39 @@ function openRoomQrModal(): void {
   roomDialog.showModal();
 }
 
+function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
+  if (snap.speedBps > 0) {
+    const prev = transferPeakSpeeds.get(snap.transferId) ?? 0;
+    if (snap.speedBps > prev) {
+      transferPeakSpeeds.set(snap.transferId, snap.speedBps);
+    }
+  }
+  if (snap.status === 'completed' && !rewardedTransfers.has(snap.transferId)) {
+    rewardedTransfers.add(snap.transferId);
+    const peak = Math.max(snap.speedBps, transferPeakSpeeds.get(snap.transferId) ?? 0);
+    const reward = arcadeStats.recordMissionComplete(snap.totalBytes, peak);
+    const snapStats = arcadeStats.getSnapshot();
+    const rewardLabel = `★ +${reward.earnedXp} XP · ${reward.grade}`;
+    rewardTextByTransfer.set(snap.transferId, rewardLabel);
+    lobbyView.setArcadeStats(snapStats);
+
+    if (themeManager.getTheme() === 'arcade') {
+      if (selectedPeerId !== snap.peerId) {
+        sound.playComplete('arcade');
+        lobbyView.emitArrival(snap.peerId, rewardLabel);
+      }
+      if (reward.leveledUp) {
+        sound.playLevelUp();
+        void toast.show(`🎉 升级！Lv.${reward.newLevel} ${snapStats.rankTitle}`, 'success', 3600);
+      }
+    }
+  }
+  refreshSessionView();
+}
+
 // Wire transfer listeners
-sender.onUpdate(() => refreshSessionView());
-receiver.onUpdate(() => refreshSessionView());
+sender.onUpdate((snap) => handleTransferProgressUpdate(snap));
+receiver.onUpdate((snap) => handleTransferProgressUpdate(snap));
 receiver.onIncomingOffer((snap) => {
   pendingOfferQueue.push(snap);
   showNextIncomingModal();
@@ -644,10 +680,12 @@ function syncTransportModeButton(): void {
   if (iconEl) iconEl.textContent = isLan ? '⚡' : '🔗';
   if (labelEl) labelEl.textContent = isLan ? '高速中转' : '纯 P2P';
   btnTransportMode.title = isLan
-    ? '当前：局域网高速中转（本机服务 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
-    : '当前：纯 WebRTC P2P（文件不经本机服务）· 点击切换为局域网高速中转';
+    ? '当前：局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
+    : '当前：纯 WebRTC P2P（文件不经过中转服务器）· 点击切换为局域网高速中转';
+  lobbyView.setTransportMode(transportMode);
 }
 
+lobbyView.setArcadeStats(arcadeStats.getSnapshot());
 syncAppearanceControls();
 syncSoundButton();
 syncTransportModeButton();
@@ -659,8 +697,8 @@ btnTransportMode.addEventListener('click', () => {
   sound.playThemeSwitch();
   void toast.show(
     transportMode === 'lan-stream'
-      ? '已切换为「⚡ 局域网高速中转」（本机内存零落盘满速管道）'
-      : '已切换为「🔗 纯 WebRTC P2P」（文件不经过本地服务）',
+      ? '已切换为「⚡ 局域网高速中转」（中转服务器内存零落盘满速管道）'
+      : '已切换为「🔗 纯 WebRTC P2P」（文件不经过中转服务器）',
     'info',
     2800,
   );

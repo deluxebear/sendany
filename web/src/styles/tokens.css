@@ -294,3 +294,100 @@
   --shadow-soft: 0 8px 22px rgb(13 36 40 / 0.06);
   --shadow-float: 0 20px 48px rgb(13 36 40 / 0.18);
 }
+
+/* =========================================================
+   THEME 4: ARCADE (Star-Courier Retro Game Console)
+   ========================================================= */
+:root[data-theme='arcade'] {
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 8px;
+  --stage-blur: 6px;
+}
+
+:root[data-theme='arcade'][data-scheme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #0b091e;
+  --bg-surface: rgb(20 17 48 / 0.9);
+  --bg-surface-solid: #161336;
+  --bg-soft: #201b4a;
+  --bg-soft-hover: #2c2564;
+  --topbar-bg: rgb(13 10 34 / 0.92);
+  --stage-bg:
+    radial-gradient(circle at 50% 60%, rgb(0 229 255 / 0.1) 0%, transparent 58%),
+    linear-gradient(180deg, #0d0a24 0%, #140f36 100%);
+  --canvas-aura-1: radial-gradient(48rem 30rem at 20% 0%, rgb(255 62 157 / 0.16), transparent 62%);
+  --canvas-aura-2: radial-gradient(44rem 28rem at 85% 95%, rgb(0 229 255 / 0.14), transparent 62%);
+  --canvas-aura-3: none;
+  --border-subtle: #383075;
+  --border-strong: #6b5ce7;
+  --ink-primary: #f8f7ff;
+  --ink-muted: #a69fd6;
+  --ink-on-accent: #ffffff;
+  --accent-vivid: #ff3e9d;
+  --accent-strong: #e62e88;
+  --accent-strong-hover: #ff57ab;
+  --accent-tint: rgb(255 62 157 / 0.16);
+  --accent-border: rgb(255 62 157 / 0.48);
+  --mint: #39ff88;
+  --mint-tint: rgb(57 255 136 / 0.14);
+  --mint-border: rgb(57 255 136 / 0.42);
+  --sky: #00e5ff;
+  --sky-tint: rgb(0 229 255 / 0.14);
+  --amber: #ffd166;
+  --amber-tint: rgb(255 209 102 / 0.18);
+  --amber-border: rgb(255 209 102 / 0.46);
+  --rose: #ff5c77;
+  --rose-tint: rgb(255 92 119 / 0.16);
+  --rose-border: rgb(255 92 119 / 0.42);
+  --chat-self-bg: #e62e88;
+  --chat-self-ink: #ffffff;
+  --track-bg: rgb(107 92 231 / 0.24);
+  --node-shadow: 0 4px 0 #060414, 0 0 22px rgb(255 62 157 / 0.16);
+  --shadow-soft: 0 4px 0 #070518;
+  --shadow-float: 0 18px 46px rgb(4 2 14 / 0.78);
+}
+
+:root[data-theme='arcade'][data-scheme='light'] {
+  color-scheme: light;
+  --bg-canvas: #fbf6e9;
+  --bg-surface: #fffdf7;
+  --bg-surface-solid: #fffdf7;
+  --bg-soft: #f2ead5;
+  --bg-soft-hover: #e8dec2;
+  --topbar-bg: #f6efe0;
+  --stage-bg:
+    radial-gradient(circle at 50% 60%, rgb(37 99 235 / 0.08) 0%, transparent 60%),
+    linear-gradient(180deg, #fffcf3 0%, #f5edd9 100%);
+  --canvas-aura-1: radial-gradient(46rem 28rem at 15% 0%, rgb(255 59 107 / 0.1), transparent 62%);
+  --canvas-aura-2: radial-gradient(40rem 26rem at 85% 95%, rgb(37 99 235 / 0.1), transparent 62%);
+  --canvas-aura-3: none;
+  --border-subtle: #c8be9f;
+  --border-strong: #231f4d;
+  --ink-primary: #1a1640;
+  --ink-muted: #524d78;
+  --ink-on-accent: #ffffff;
+  --accent-vivid: #ff3b6b;
+  --accent-strong: #e02857;
+  --accent-strong-hover: #c51d48;
+  --accent-tint: #ffeaf0;
+  --accent-border: #ffa8bf;
+  --mint: #059669;
+  --mint-tint: #e1f8ef;
+  --mint-border: #7fd9b8;
+  --sky: #2563eb;
+  --sky-tint: #e6effe;
+  --amber: #b45309;
+  --amber-tint: #fef1cf;
+  --amber-border: #e6ba53;
+  --rose: #dc2626;
+  --rose-tint: #fdeaea;
+  --rose-border: #f2a7a7;
+  --chat-self-bg: #231f4d;
+  --chat-self-ink: #ffffff;
+  --track-bg: rgb(35 31 77 / 0.14);
+  --node-shadow: 0 4px 0 #231f4d;
+  --shadow-soft: 0 3px 0 #cfc5a6;
+  --shadow-float: 0 18px 42px rgb(26 22 64 / 0.2);
+}

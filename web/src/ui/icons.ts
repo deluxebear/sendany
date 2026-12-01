@@ -121,3 +121,15 @@ export function renderInstallIconSvg(): string {
     <line x1="12" x2="12" y1="15" y2="3"/>
   </svg>`;
 }
+
+export function renderRelayServerSvg(size = 28): string {
+  return `<svg viewBox="0 0 36 36" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <rect x="5" y="6" width="26" height="10" rx="3" fill="currentColor" fill-opacity="0.1" stroke="currentColor" stroke-width="1.9"/>
+    <rect x="5" y="20" width="26" height="10" rx="3" fill="currentColor" fill-opacity="0.1" stroke="currentColor" stroke-width="1.9"/>
+    <circle cx="10.5" cy="11" r="1.6" fill="#10b981"/>
+    <circle cx="10.5" cy="25" r="1.6" fill="#3b82f6"/>
+    <line x1="15" y1="11" x2="26" y2="11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+    <line x1="15" y1="25" x2="24" y2="25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+    <path d="M20.5 14.5L17.5 19H21.5L18.5 23.5" stroke="#f59e0b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}

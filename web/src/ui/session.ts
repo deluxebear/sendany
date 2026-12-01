@@ -390,7 +390,7 @@ export class SessionView {
     channelsEl.dataset.active = active.length > 0 ? 'true' : 'false';
     if (channelsEl.dataset.mode !== latestMode) {
       channelsEl.dataset.mode = latestMode;
-      channelsEl.title = isLan ? '局域网高速中转（本机服务 HTTPS 内存零落盘流式管道）' : '4 路并发 WebRTC DataChannel';
+      channelsEl.title = isLan ? '局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道）' : '4 路并发 WebRTC DataChannel';
       channelsEl.innerHTML = isLan
         ? '<span class="telemetry-lan-tag">⚡ LAN 中转</span>'
         : '<i></i><i></i><i></i><i></i>';
@@ -412,7 +412,7 @@ export class SessionView {
     const state = this.rtcSnapshot?.state ?? 'idle';
     const label =
       state === 'connected'
-        ? '已建立 P2P 直连（DTLS 加密）'
+        ? '已建立 P2P 直连'
         : state === 'connecting'
           ? '正在建立局域网直连...'
           : state === 'reconnecting'
@@ -421,6 +421,7 @@ export class SessionView {
               ? '直连失败'
               : '准备连接';
 
+    statusEl.title = state === 'connected' ? 'DTLS 端到端加密信令通道已就绪' : '';
     statusEl.innerHTML = `<span class="status-dot" data-state="${state}" aria-hidden="true"></span><span>${escapeHtml(typeLabel)} · ${label}</span>`;
 
     if (diagEl) {

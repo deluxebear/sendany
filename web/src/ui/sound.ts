@@ -43,7 +43,11 @@ export class SoundEngine {
 
   playPeerJoin(theme: ThemeStyle): void {
     if (!this.canPlay()) return;
-    if (theme === 'radar') {
+    if (theme === 'arcade') {
+      // 8-bit coin / player-join chime
+      this.playTone(987.77, 0.06, 'square', 0.032);
+      this.playTone(1318.51, 0.14, 'square', 0.032, 0.055);
+    } else if (theme === 'radar') {
       this.playTone(980, 0.14, 'sine', 0.045);
       this.playTone(1320, 0.12, 'sine', 0.035, 0.06);
     } else if (theme === 'tactile') {
@@ -57,7 +61,10 @@ export class SoundEngine {
 
   playSelect(theme: ThemeStyle): void {
     if (!this.canPlay()) return;
-    if (theme === 'tactile') {
+    if (theme === 'arcade') {
+      this.playTone(523.25, 0.045, 'square', 0.03);
+      this.playTone(783.99, 0.06, 'square', 0.028, 0.04);
+    } else if (theme === 'tactile') {
       this.playTone(280, 0.045, 'triangle', 0.06);
     } else if (theme === 'radar') {
       this.playTone(860, 0.06, 'sine', 0.04);
@@ -68,6 +75,10 @@ export class SoundEngine {
 
   playHoverLock(theme: ThemeStyle): void {
     if (!this.canPlay()) return;
+    if (theme === 'arcade') {
+      this.playTone(880, 0.028, 'square', 0.018);
+      return;
+    }
     const freq = theme === 'radar' ? 1120 : theme === 'tactile' ? 420 : 620;
     this.playTone(freq, 0.045, theme === 'tactile' ? 'triangle' : 'sine', 0.028);
   }
@@ -81,14 +92,14 @@ export class SoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
-    osc.type = theme === 'tactile' ? 'triangle' : 'sine';
-    const startFreq = theme === 'radar' ? 520 : theme === 'tactile' ? 320 : 390;
-    const endFreq = theme === 'radar' ? 1240 : theme === 'tactile' ? 760 : 880;
+    osc.type = theme === 'arcade' ? 'sawtooth' : theme === 'tactile' ? 'triangle' : 'sine';
+    const startFreq = theme === 'arcade' ? 240 : theme === 'radar' ? 520 : theme === 'tactile' ? 320 : 390;
+    const endFreq = theme === 'arcade' ? 1380 : theme === 'radar' ? 1240 : theme === 'tactile' ? 760 : 880;
     osc.frequency.setValueAtTime(startFreq, now);
     osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.16);
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.06, now + 0.02);
+    gain.gain.linearRampToValueAtTime(theme === 'arcade' ? 0.042 : 0.06, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
 
     osc.connect(gain);
@@ -99,7 +110,13 @@ export class SoundEngine {
 
   playComplete(theme: ThemeStyle): void {
     if (!this.canPlay()) return;
-    if (theme === 'tactile') {
+    if (theme === 'arcade') {
+      // 8-bit Stage Clear arpeggio (C5 - E5 - G5 - C6)
+      this.playTone(523.25, 0.065, 'square', 0.032, 0);
+      this.playTone(659.25, 0.065, 'square', 0.032, 0.06);
+      this.playTone(783.99, 0.065, 'square', 0.032, 0.12);
+      this.playTone(1046.5, 0.18, 'square', 0.036, 0.18);
+    } else if (theme === 'tactile') {
       this.playTone(523.25, 0.07, 'triangle', 0.055);
       this.playTone(659.25, 0.07, 'triangle', 0.05, 0.065);
       this.playTone(1046.5, 0.14, 'sine', 0.045, 0.13);
@@ -111,6 +128,14 @@ export class SoundEngine {
       this.playTone(783.99, 0.12, 'sine', 0.045, 0.07);
       this.playTone(1046.5, 0.2, 'sine', 0.045, 0.14);
     }
+  }
+
+  playLevelUp(): void {
+    if (!this.canPlay()) return;
+    const notes = [659.25, 783.99, 1318.51, 1046.5, 1174.66, 1567.98];
+    notes.forEach((freq, idx) => {
+      this.playTone(freq, idx === notes.length - 1 ? 0.22 : 0.07, 'square', 0.034, idx * 0.068);
+    });
   }
 
   playThemeSwitch(): void {

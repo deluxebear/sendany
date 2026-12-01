@@ -280,22 +280,24 @@ dialog::backdrop {
 
 .toast-region {
   position: fixed;
-  inset: auto 1rem 1rem auto;
+  inset: 4.15rem auto auto 50%;
+  translate: -50% 0;
   z-index: 30;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 0.55rem;
   pointer-events: none;
 }
 
 .toast-item {
   position: fixed;
-  inset: auto 1rem 1rem auto;
+  inset: 4.15rem auto auto 50%;
+  translate: -50% 0;
   margin: 0;
   pointer-events: auto;
-  max-width: min(23rem, calc(100vw - 2rem));
-  padding: 0.75rem 0.9rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  padding: 0.65rem 0.9rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface-solid);
@@ -312,17 +314,17 @@ dialog::backdrop {
 
 .toast-item[data-tone='success'] {
   border-color: var(--mint-border);
-  background-color: var(--mint-tint);
+  background-image: linear-gradient(var(--mint-tint), var(--mint-tint));
 }
 
 .toast-item[data-tone='warn'] {
   border-color: var(--amber-border);
-  background-color: var(--amber-tint);
+  background-image: linear-gradient(var(--amber-tint), var(--amber-tint));
 }
 
 .toast-item[data-tone='error'] {
   border-color: var(--rose-border);
-  background-color: var(--rose-tint);
+  background-image: linear-gradient(var(--rose-tint), var(--rose-tint));
 }
 
 .toast-close {
@@ -344,12 +346,14 @@ dialog::backdrop {
 
 @media (max-width: 600px) {
   .toast-region {
-    inset: auto 0.75rem calc(0.75rem + env(safe-area-inset-bottom)) 0.75rem;
+    inset: 0.75rem 0.75rem auto 0.75rem;
+    translate: none;
     align-items: stretch;
   }
 
   .toast-item {
-    inset: auto 0.75rem calc(0.75rem + env(safe-area-inset-bottom)) 0.75rem;
+    inset: 0.75rem 0.75rem auto 0.75rem;
+    translate: none;
     max-width: 100%;
   }
 }

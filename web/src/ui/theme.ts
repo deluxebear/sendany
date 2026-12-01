@@ -1,4 +1,4 @@
-export type ThemeStyle = 'orbit' | 'tactile' | 'radar';
+export type ThemeStyle = 'orbit' | 'tactile' | 'radar' | 'arcade';
 export type ColorScheme = 'light' | 'dark';
 
 const STORAGE_THEME_KEY = 'sendany_theme_style';
@@ -17,6 +17,10 @@ const THEME_META_COLORS: Record<ThemeStyle, Record<ColorScheme, string>> = {
     dark: '#040810',
     light: '#eef5f4',
   },
+  arcade: {
+    dark: '#0b091e',
+    light: '#fbf6e9',
+  },
 };
 
 export interface ThemeChangeEvent {
@@ -33,7 +37,7 @@ export class ThemeManager {
   constructor() {
     const savedTheme = localStorage.getItem(STORAGE_THEME_KEY);
     this.theme =
-      savedTheme === 'orbit' || savedTheme === 'tactile' || savedTheme === 'radar'
+      savedTheme === 'orbit' || savedTheme === 'tactile' || savedTheme === 'radar' || savedTheme === 'arcade'
         ? savedTheme
         : 'orbit';
 
@@ -42,7 +46,7 @@ export class ThemeManager {
       this.scheme = savedScheme;
       this.manualSchemeOverride = true;
     } else {
-      this.scheme = this.theme === 'radar' ? 'dark' : 'light';
+      this.scheme = this.theme === 'radar' || this.theme === 'arcade' ? 'dark' : 'light';
     }
 
     this.apply();
@@ -62,7 +66,7 @@ export class ThemeManager {
     localStorage.setItem(STORAGE_THEME_KEY, next);
 
     if (!this.manualSchemeOverride) {
-      this.scheme = next === 'radar' ? 'dark' : 'light';
+      this.scheme = next === 'radar' || next === 'arcade' ? 'dark' : 'light';
     }
 
     this.apply();

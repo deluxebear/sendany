@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ArcadeStatsManager, getSpeedGrade } from '../../ui/arcade-stats';
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
 import { StreamingStoreZipWriter } from '../store-zip';
 import { sanitizeRelativePath, collectFromClipboardData } from '../folder-reader';
@@ -217,5 +218,36 @@ describe('SlidingSpeedMeter', () => {
 
     meter.reset(40_000_000, 5000);
     expect(meter.record(45_000_000, 6000)).toBe(5_000_000);
+  });
+});
+
+describe('ArcadeStatsManager & getSpeedGrade', () => {
+  it('maps real throughput to C/B/A/S/SSS grades and awards XP, combo, and level-ups', () => {
+    const MB = 1024 * 1024;
+    expect(getSpeedGrade(0).grade).toBe('IDLE');
+    expect(getSpeedGrade(1.2 * MB).grade).toBe('C');
+    expect(getSpeedGrade(5 * MB).grade).toBe('B');
+    expect(getSpeedGrade(18 * MB).grade).toBe('A');
+    expect(getSpeedGrade(42 * MB).grade).toBe('S');
+    expect(getSpeedGrade(75 * MB).grade).toBe('SSS');
+
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+
+    const stats = new ArcadeStatsManager(storage);
+    const r1 = stats.recordMissionComplete(32 * MB, 75 * MB);
+    expect(r1.grade).toBe('SSS');
+    expect(r1.combo).toBe(1);
+    expect(r1.leveledUp).toBe(true);
+    expect(r1.newLevel).toBeGreaterThanOrEqual(2);
+
+    const reloaded = new ArcadeStatsManager(storage);
+    expect(reloaded.getSnapshot().score).toBe(r1.earnedScore);
+    expect(reloaded.getSnapshot().level).toBe(r1.newLevel);
   });
 });
