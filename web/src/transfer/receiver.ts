@@ -153,7 +153,9 @@ class DiskWorkerClient {
   }
 }
 
-export function triggerBrowserDownload(file: Blob, filename: string): void {
+let nextDownloadAvailableAt = 0;
+
+function fireBrowserDownload(file: Blob, filename: string): void {
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
@@ -163,6 +165,17 @@ export function triggerBrowserDownload(file: Blob, filename: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export function triggerBrowserDownload(file: Blob, filename: string): void {
+  const now = Date.now();
+  const delay = Math.max(0, nextDownloadAvailableAt - now);
+  nextDownloadAvailableAt = Math.max(now, nextDownloadAvailableAt) + 220;
+  if (delay === 0) {
+    fireBrowserDownload(file, filename);
+  } else {
+    window.setTimeout(() => fireBrowserDownload(file, filename), delay);
+  }
 }
 
 export class TransferReceiver {
@@ -327,18 +340,23 @@ export class TransferReceiver {
         return;
       }
       if (typeof navigator.storage?.getDirectory === 'function') {
-        if (job.isFolder || job.files.length > 1) {
-          job.sinkKind = 'opfs-zip';
-          const zipName = `${job.rootName || 'SendAny-Files'}.zip`;
-          job.opfsZipKey = `${job.opfsKeyPrefix}__zip`;
-          await this.diskWorker.call({
-            op: 'openZip',
-            key: job.opfsZipKey,
-            filename: zipName,
-          });
-          job.downloadFilename = zipName;
-        } else {
-          job.sinkKind = 'opfs-file';
+        try {
+          if (job.isFolder || job.files.length > 1) {
+            job.sinkKind = 'opfs-zip';
+            const zipName = `${job.rootName || 'SendAny-Files'}.zip`;
+            job.opfsZipKey = `${job.opfsKeyPrefix}__zip`;
+            await this.diskWorker.call({
+              op: 'openZip',
+              key: job.opfsZipKey,
+              filename: zipName,
+            });
+            job.downloadFilename = zipName;
+          } else {
+            job.sinkKind = 'opfs-file';
+          }
+        } catch {
+          job.sinkKind = 'blob';
+          job.completedBlobs = [];
         }
       } else {
         job.sinkKind = 'blob';

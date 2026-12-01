@@ -155,7 +155,8 @@ export async function collectFromDataTransfer(dataTransfer: DataTransfer): Promi
     }
   }
 
-  if (entries.length === 0) {
+  const hasDirectory = entries.some((e) => e.isDirectory);
+  if (entries.length === 0 || (!hasDirectory && (dataTransfer.files?.length ?? 0) > entries.length)) {
     return collectFromFileList(dataTransfer.files);
   }
 
@@ -261,7 +262,8 @@ export function collectFromClipboardData(clipboardData: DataTransfer | null): Co
     if (f) fromItems.push(f);
   }
 
-  const rawFiles = fromItems.length > 0 ? fromItems : Array.from(clipboardData.files || []);
+  const fromFiles = Array.from(clipboardData.files || []);
+  const rawFiles = fromFiles.length > fromItems.length ? fromFiles : fromItems;
   if (rawFiles.length === 0) {
     return { files: [], isFolder: false };
   }

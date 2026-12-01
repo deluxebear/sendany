@@ -113,6 +113,21 @@ export class TransferSender {
     return false;
   }
 
+  hasActiveJobsForPeer(peerId: string): boolean {
+    for (const job of this.jobs.values()) {
+      if (
+        job.transport.peerId === peerId &&
+        (job.status === 'waiting_accept' ||
+          job.status === 'transferring' ||
+          job.status === 'paused' ||
+          job.status === 'verifying')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   startBatch(
     transport: PeerTransport,
     items: OutgoingFileItem[],

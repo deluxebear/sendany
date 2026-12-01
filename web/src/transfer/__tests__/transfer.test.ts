@@ -18,7 +18,7 @@ import {
 import { classifyFileType, isImageFile, renderFileTypeIconSvg } from '../../ui/icons';
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
 import { StreamingStoreZipWriter } from '../store-zip';
-import { sanitizeRelativePath, collectFromClipboardData } from '../folder-reader';
+import { sanitizeRelativePath, collectFromClipboardData, collectFromDataTransfer } from '../folder-reader';
 import {
   ControlChunkAssembler,
   SlidingSpeedMeter,
@@ -208,6 +208,48 @@ describe('collectFromClipboardData', () => {
     } as unknown as DataTransfer;
     expect(collectFromClipboardData(textOnly).files).toHaveLength(0);
     expect(collectFromClipboardData(null).files).toHaveLength(0);
+  });
+
+  it('preserves all files when clipboardData.files has more entries than clipboardData.items', () => {
+    const f1 = new File([new Uint8Array([1])], 'a.txt', { type: 'text/plain' });
+    const f2 = new File([new Uint8Array([2])], 'b.txt', { type: 'text/plain' });
+    const f3 = new File([new Uint8Array([3])], 'c.txt', { type: 'text/plain' });
+
+    const mockClipboard = {
+      items: [{ kind: 'file', getAsFile: () => f1 }],
+      files: [f1, f2, f3],
+    } as unknown as DataTransfer;
+
+    const result = collectFromClipboardData(mockClipboard);
+    expect(result.isFolder).toBe(false);
+    expect(result.files.map((x) => x.name)).toEqual(['a.txt', 'b.txt', 'c.txt']);
+  });
+});
+
+describe('collectFromDataTransfer', () => {
+  it('falls back to dataTransfer.files when webkitGetAsEntry yields fewer non-directory entries', async () => {
+    const f1 = new File([new Uint8Array([10])], 'one.png', { type: 'image/png' });
+    const f2 = new File([new Uint8Array([20])], 'two.pdf', { type: 'application/pdf' });
+    const f3 = new File([new Uint8Array([30])], 'three.zip', { type: 'application/zip' });
+
+    const mockDt = {
+      items: [
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => ({
+            isFile: true,
+            isDirectory: false,
+            name: 'one.png',
+            file: (cb: (f: File) => void) => cb(f1),
+          }),
+        },
+      ],
+      files: [f1, f2, f3],
+    } as unknown as DataTransfer;
+
+    const result = await collectFromDataTransfer(mockDt);
+    expect(result.isFolder).toBe(false);
+    expect(result.files.map((x) => x.name)).toEqual(['one.png', 'two.pdf', 'three.zip']);
   });
 });
 

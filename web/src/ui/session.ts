@@ -171,8 +171,8 @@ export class SessionView {
             </div>
           </div>
           <div class="session-actions">
-            <input type="file" id="pick-files-input" multiple hidden />
-            <input type="file" id="pick-folder-input" webkitdirectory directory multiple hidden />
+            <input type="file" id="pick-files-input" multiple class="visually-hidden" tabindex="-1" />
+            <input type="file" id="pick-folder-input" webkitdirectory directory multiple class="visually-hidden" tabindex="-1" />
             <button type="button" class="btn btn-primary" id="btn-pick-files">发文件</button>
             <button type="button" class="btn btn-soft" id="btn-pick-folder">发文件夹</button>
           </div>
@@ -220,7 +220,28 @@ export class SessionView {
     const btnFiles = this.container.querySelector<HTMLButtonElement>('#btn-pick-files')!;
     const btnFolder = this.container.querySelector<HTMLButtonElement>('#btn-pick-folder')!;
 
-    btnFiles.addEventListener('click', () => fileInput.click());
+    btnFiles.addEventListener('click', async () => {
+      const pickerWindow = window as unknown as {
+        showOpenFilePicker?: (opts?: { multiple?: boolean }) => Promise<Array<{ getFile(): Promise<File> }>>;
+      };
+      if (typeof pickerWindow.showOpenFilePicker === 'function') {
+        try {
+          const handles = await pickerWindow.showOpenFilePicker({ multiple: true });
+          const files = await Promise.all(handles.map((handle) => handle.getFile()));
+          if (files.length > 0 && this.activePeer) {
+            const selection = collectFromFileList(files);
+            this.callbacks.onSendSelection(this.activePeer.id, selection, btnFiles);
+            launchWingedParcel(btnFiles, this.callbacks.getPeerTargetElement(this.activePeer.id));
+          }
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+      fileInput.click();
+    });
     btnFolder.addEventListener('click', () => folderInput.click());
 
     fileInput.addEventListener('change', () => {

@@ -235,13 +235,15 @@ function clearArmedClipboard(): void {
 
 function flushQueuedSends(peerId: string): void {
   const transport = rtc.getTransport(peerId);
-  if (!transport) return;
+  if (!transport || rtc.getState(peerId).state !== 'connected') return;
+  if (sender.hasActiveJobsForPeer(peerId)) return;
   const q = queuedSelections.get(peerId);
   if (!q || q.length === 0) return;
-  while (q.length > 0) {
-    const sel = q.shift()!;
-    sender.startBatch(transport, sel.files, sel.isFolder, sel.rootName, transportMode);
+  const sel = q.shift()!;
+  if (q.length === 0) {
+    queuedSelections.delete(peerId);
   }
+  sender.startBatch(transport, sel.files, sel.isFolder, sel.rootName, transportMode);
 }
 
 const lobbyView = new LobbyView(lobbyPanel, {
@@ -358,20 +360,36 @@ const sessionView = new SessionView(sessionPanel, {
 });
 
 function sendSelectionToPeer(peerId: string, selection: CollectedSelection): void {
+  if (selection.files.length === 0) return;
   selectedPeerId = peerId;
   appShell.dataset.sessionOpen = 'true';
   appShell.dataset.mobileView = 'session';
   lobbyView.setSelectedPeer(peerId);
 
-  const transport = rtc.ensureConnected(peerId);
+  const itemsToEnqueue: CollectedSelection[] =
+    !selection.isFolder && selection.files.length > 1
+      ? selection.files.map((item) => ({ files: [item], isFolder: false }))
+      : [selection];
+
+  const list = queuedSelections.get(peerId) ?? [];
+  list.push(...itemsToEnqueue);
+  queuedSelections.set(peerId, list);
+
+  rtc.ensureConnected(peerId);
   const state = rtc.getState(peerId).state;
-  if (state === 'connected') {
-    sender.startBatch(transport, selection.files, selection.isFolder, selection.rootName, transportMode);
-  } else {
-    const list = queuedSelections.get(peerId) ?? [];
-    list.push(selection);
-    queuedSelections.set(peerId, list);
+  const hadActiveJob = sender.hasActiveJobsForPeer(peerId);
+  flushQueuedSends(peerId);
+
+  if (state !== 'connected') {
     void toast.show('正在建立连接，连通后将自动发起文件请求', 'info', 3000);
+  } else if (!selection.isFolder && selection.files.length > 1) {
+    void toast.show(
+      hadActiveJob
+        ? `已加入发送队列：共 ${selection.files.length} 个文件，将逐个发送`
+        : `正在逐个发送 ${selection.files.length} 个文件`,
+      'info',
+      2600,
+    );
   }
   refreshSessionView();
 }
@@ -454,6 +472,12 @@ function handlePeerControl(transport: PeerTransport, msg: ControlMessage): void 
 }
 
 function showNextIncomingModal(): void {
+  while (!incomingDialog.open && pendingOfferQueue.length > 0 && autoAccept) {
+    const offer = pendingOfferQueue.shift()!;
+    const proposedMode: TransportMode = offer.transportMode === 'lan-stream' ? 'lan-stream' : 'webrtc';
+    const chosenMode: TransportMode = proposedMode === 'webrtc' ? 'webrtc' : transportMode;
+    void receiver.acceptOffer(offer.transferId, chosenMode, { autoAccepted: true });
+  }
   if (incomingDialog.open || pendingOfferQueue.length === 0) return;
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
@@ -572,7 +596,11 @@ function openRenameModal(): void {
 }
 
 function hasActiveTransfers(): boolean {
-  return sender.hasActiveJobs() || receiver.hasActiveJobs();
+  if (sender.hasActiveJobs() || receiver.hasActiveJobs()) return true;
+  for (const list of queuedSelections.values()) {
+    if (list.length > 0) return true;
+  }
+  return false;
 }
 
 function switchRoom(room: string): void {
@@ -709,6 +737,15 @@ function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
       void toast.show(`🎉 升级！Lv.${reward.newLevel} ${snapStats.rankTitle}`, 'success', 3600);
     }
   }
+  if (
+    snap.direction === 'send' &&
+    (snap.status === 'completed' ||
+      snap.status === 'rejected' ||
+      snap.status === 'cancelled' ||
+      snap.status === 'error')
+  ) {
+    flushQueuedSends(snap.peerId);
+  }
   refreshSessionView();
 }
 
@@ -765,6 +802,7 @@ signaling.onEvent((ev) => {
       break;
     case 'peer_left':
       peers = peers.filter((p) => p.id !== ev.peerId);
+      queuedSelections.delete(ev.peerId);
       rtc.closePeer(ev.peerId);
       if (selectedPeerId === ev.peerId) {
         selectedPeerId = null;

@@ -21,20 +21,21 @@
    ========================================================= */
 :root[data-theme='arcade'][data-scheme='dark'] {
   color-scheme: dark;
-  --bg-canvas: #0b091e;
-  --bg-surface: rgb(20 17 48 / 0.9);
-  --bg-surface-solid: #161336;
-  --bg-soft: #201b4a;
-  --bg-soft-hover: #2c2564;
-  --topbar-bg: rgb(13 10 34 / 0.92);
+  --bg-canvas: #090816;
+  --bg-surface: rgb(16 14 36 / 0.88);
+  --bg-surface-solid: #121029;
+  --bg-soft: #191638;
+  --bg-soft-hover: #221e4a;
+  --topbar-bg: rgb(10 9 25 / 0.88);
   --stage-bg:
-    radial-gradient(circle at 50% 60%, rgb(0 229 255 / 0.1) 0%, transparent 58%),
-    linear-gradient(180deg, #0d0a24 0%, #140f36 100%);
-  --canvas-aura-1: radial-gradient(48rem 30rem at 20% 0%, rgb(255 62 157 / 0.16), transparent 62%);
-  --canvas-aura-2: radial-gradient(44rem 28rem at 85% 95%, rgb(0 229 255 / 0.14), transparent 62%);
+    radial-gradient(circle at 50% 60%, rgb(0 229 255 / 0.08) 0%, transparent 56%),
+    linear-gradient(180deg, #0b0a1f 0%, #120e2e 100%);
+  --canvas-aura-1: radial-gradient(46rem 28rem at 20% 0%, rgb(255 62 157 / 0.11), transparent 62%);
+  --canvas-aura-2: radial-gradient(42rem 26rem at 85% 95%, rgb(0 229 255 / 0.10), transparent 62%);
   --canvas-aura-3: none;
-  --border-subtle: #383075;
-  --border-strong: #6b5ce7;
+  --border-subtle: #352f66;
+  --border-strong: #5d52b0;
+  --surface-highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
   --ink-primary: #f8f7ff;
   --ink-muted: #a69fd6;
   --ink-on-accent: #ffffff;
@@ -57,7 +58,7 @@
   --chat-self-bg: #e62e88;
   --chat-self-ink: #ffffff;
   --track-bg: rgb(107 92 231 / 0.24);
-  --node-shadow: 0 4px 0 #060414, 0 0 22px rgb(255 62 157 / 0.16);
+  --node-shadow: 0 4px 0 #050412, 0 8px 24px rgb(4 2 16 / 0.55);
   --shadow-soft: 0 4px 0 #070518;
   --shadow-float: 0 18px 46px rgb(4 2 14 / 0.78);
 }
@@ -78,6 +79,7 @@
   --canvas-aura-3: none;
   --border-subtle: #c8be9f;
   --border-strong: #231f4d;
+  --surface-highlight: inset 0 1px 0 rgb(255 255 255 / 0.72);
   --ink-primary: #1a1640;
   --ink-muted: #524d78;
   --ink-on-accent: #ffffff;

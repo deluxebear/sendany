@@ -96,6 +96,7 @@
 }
 
 .self-online-dot {
+  position: relative;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
@@ -187,13 +188,18 @@
   height: 2.15rem;
   padding: 0 0.78rem;
   border-radius: var(--radius-pill);
-  background-color: var(--accent-tint);
-  color: var(--accent-strong);
-  border: 1px solid var(--accent-border);
+  background-color: var(--bg-soft);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight);
   font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
-  transition: background-color 150ms ease-out, transform 150ms ease-out;
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    transform 150ms ease-out;
 }
 
 .transport-pill-btn,
@@ -212,9 +218,10 @@
 
 .transport-pill-btn[data-mode='lan-stream'],
 .auto-accept-pill-btn[data-enabled='true'] {
-  background-color: var(--mint-tint);
+  background-color: color-mix(in oklab, var(--bg-surface-solid) 86%, var(--mint) 14%);
   color: var(--mint);
-  border: 1px solid var(--mint-border);
+  border: 1px solid color-mix(in oklab, var(--border-subtle) 50%, var(--mint) 50%);
+  box-shadow: var(--surface-highlight);
 }
 
 .transport-pill-btn[data-mode='webrtc'],
@@ -222,11 +229,12 @@
   background-color: var(--bg-soft);
   color: var(--ink-muted);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight);
 }
 
 .transport-pill-btn:hover,
 .auto-accept-pill-btn:hover {
-  filter: brightness(0.97);
+  filter: brightness(1.06);
 }
 
 .transport-pill-btn:active,
@@ -235,7 +243,9 @@
 }
 
 .room-pill-btn:hover {
-  filter: brightness(0.96);
+  background-color: var(--bg-soft-hover);
+  border-color: var(--accent-border);
+  color: var(--accent-vivid);
 }
 
 .room-pill-btn:active {
@@ -418,7 +428,7 @@
 :root[data-theme='arcade'] .self-beacon,
 :root[data-theme='arcade'] .radar-stage,
 :root[data-theme='arcade'] .session-panel {
-  border-width: 2px;
+  border-width: 1px;
 }
 
 :root[data-theme='arcade'] .peer-card:active,
@@ -429,6 +439,10 @@
 }
 
 :root[data-theme='arcade'] .relay-hub-node {
+  border-color: var(--border-strong);
+}
+
+:root[data-theme='arcade'] .relay-hub-node[data-active='true'] {
   border-color: var(--sky);
 }
 
@@ -650,8 +664,8 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   backdrop-filter: blur(var(--stage-blur));
-  border: 1.5px solid var(--border-subtle);
-  box-shadow: var(--node-shadow);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight), var(--node-shadow);
   transition:
     left 360ms cubic-bezier(0.22, 1, 0.36, 1),
     top 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -666,9 +680,14 @@
 }
 
 .peer-card[aria-pressed='true'] {
-  border-color: var(--accent-vivid);
+  border-width: 1.5px;
+  border-color: color-mix(in oklab, var(--accent-vivid) 76%, var(--border-strong) 24%);
   background: var(--bg-surface-solid);
-  box-shadow: 0 0 0 2px var(--accent-border), var(--node-shadow);
+  box-shadow:
+    var(--surface-highlight),
+    0 0 0 1px var(--accent-border),
+    0 0 24px rgb(255 62 157 / 0.16),
+    var(--node-shadow);
 }
 
 .peer-card.is-drop-target {
@@ -744,6 +763,7 @@
 }
 
 .status-dot {
+  position: relative;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
@@ -773,8 +793,8 @@
   padding: 0.42rem 0.9rem;
   border-radius: var(--radius-pill);
   background: var(--bg-surface-solid);
-  border: 1.5px solid var(--border-strong);
-  box-shadow: var(--node-shadow);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--surface-highlight), var(--node-shadow);
   transition: transform 150ms ease-out, border-color 150ms ease-out;
 }
 
@@ -828,8 +848,8 @@
   padding: 0.48rem 0.85rem;
   border-radius: var(--radius-md);
   background: var(--bg-surface-solid);
-  border: 1.5px solid var(--mint-border);
-  box-shadow: var(--node-shadow);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight), var(--node-shadow);
   color: var(--ink-primary);
   text-align: left;
   transition:
@@ -1190,6 +1210,9 @@
 }
 
 .transfer-row {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -1199,10 +1222,17 @@
   border: 1px solid var(--border-subtle);
 }
 
+.transfer-row:is([data-status='transferring'], [data-status='waiting_accept']) {
+  background-color: var(--bg-surface-solid);
+  border-color: color-mix(in oklab, var(--sky) 55%, var(--border-strong) 45%);
+  box-shadow: var(--surface-highlight);
+}
+
 .transfer-row[data-status='completed'] {
   padding: 0.6rem 0.85rem;
-  background-color: var(--mint-tint);
-  border-color: var(--mint-border);
+  background-color: color-mix(in oklab, var(--bg-soft) 88%, var(--mint) 12%);
+  border-color: color-mix(in oklab, var(--border-subtle) 58%, var(--mint) 42%);
+  box-shadow: var(--surface-highlight);
 }
 
 .transfer-redownload-btn {
@@ -1234,6 +1264,8 @@
 }
 
 .transfer-type-icon {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 100%;
   border-radius: var(--radius-sm);
@@ -1550,11 +1582,12 @@
   resize: none;
   padding: 0.52rem 0.85rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-size: var(--text-body);
   line-height: 1.45;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
 }
 
 .chat-textarea::placeholder {
@@ -1564,8 +1597,9 @@
 }
 
 .chat-textarea:focus {
-  border-color: var(--accent-strong);
+  border-color: color-mix(in oklab, var(--accent-vivid) 70%, var(--sky) 30%);
   background-color: var(--bg-surface-solid);
+  box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
 .room-form {
