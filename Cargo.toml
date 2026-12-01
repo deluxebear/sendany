@@ -1,6 +1,6 @@
 [package]
 name = "sendany"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "LAN peer-to-peer large file and text transfer web service powered by Rust + WebRTC"
 

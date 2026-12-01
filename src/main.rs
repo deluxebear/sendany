@@ -281,13 +281,18 @@ mod tests {
 
         let app = build_main_router(state.clone());
 
-        // Unauthenticated /api/config shows requiresAuth: true, authenticated: false
+        // Unauthenticated /api/config shows requiresAuth: true, authenticated: false, and crate version
         let resp = app
             .clone()
             .oneshot(Request::builder().uri("/api/config").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let cfg_bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+        let cfg_json: serde_json::Value = serde_json::from_slice(&cfg_bytes).unwrap();
+        assert_eq!(cfg_json["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(cfg_json["requiresAuth"], true);
+        assert_eq!(cfg_json["authenticated"], false);
 
         // /ws rejects unauthenticated request with 401
         let ws_unauth = app

@@ -21,6 +21,7 @@ import { classifyFileType, isImageFile, renderFileTypeIconSvg } from '../../ui/i
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
 import { StreamingStoreZipWriter } from '../store-zip';
 import { sanitizeRelativePath, collectFromClipboardData, collectFromDataTransfer } from '../folder-reader';
+import { isIosStandalonePwa, saveReceivedFile } from '../receiver';
 import {
   ControlChunkAssembler,
   SlidingSpeedMeter,
@@ -414,6 +415,66 @@ describe('File type classification & local chat persistence', () => {
       expect(formatDuration(45)).toBe('45 秒');
     } finally {
       setLocale(prev);
+    }
+  });
+
+  it('detects iOS standalone PWA and shares files via Web Share API without anchor navigation', async () => {
+    const shareSpy = vi.fn(async (_data: { files: File[]; title: string }) => undefined);
+    const canShareSpy = vi.fn(() => true);
+    const createElementSpy = vi.fn();
+
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+      standalone: true,
+      maxTouchPoints: 5,
+      share: shareSpy,
+      canShare: canShareSpy,
+    });
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: true }),
+    });
+    vi.stubGlobal('document', {
+      createElement: createElementSpy,
+    });
+
+    try {
+      expect(isIosStandalonePwa()).toBe(true);
+      const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
+      await saveReceivedFile(blob, 'photo.png');
+
+      expect(canShareSpy).toHaveBeenCalledTimes(1);
+      expect(shareSpy).toHaveBeenCalledTimes(1);
+      const arg = shareSpy.mock.calls[0][0] as { files: File[]; title: string };
+      expect(arg.title).toBe('photo.png');
+      expect(arg.files[0]).toBeInstanceOf(File);
+      expect(arg.files[0].name).toBe('photo.png');
+      expect(arg.files[0].size).toBe(4);
+      expect(createElementSpy).not.toHaveBeenCalled();
+
+      // Non-standalone Safari tab should return false
+      vi.stubGlobal('navigator', {
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        standalone: false,
+        maxTouchPoints: 5,
+      });
+      vi.stubGlobal('window', {
+        matchMedia: () => ({ matches: false }),
+      });
+      expect(isIosStandalonePwa()).toBe(false);
+
+      // Desktop Chrome should return false even with display-mode: standalone
+      vi.stubGlobal('navigator', {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/134.0.0.0 Safari/537.36',
+        maxTouchPoints: 0,
+      });
+      vi.stubGlobal('window', {
+        matchMedia: () => ({ matches: true }),
+      });
+      expect(isIosStandalonePwa()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

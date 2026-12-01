@@ -63,6 +63,8 @@ const rewardTextByTransfer = new Map<string, string>();
 const appShell = document.getElementById('app-shell')!;
 const lobbyPanel = document.getElementById('lobby-panel')!;
 const sessionPanel = document.getElementById('session-panel')!;
+const appGithubLink = document.getElementById('app-github-link') as HTMLAnchorElement | null;
+const appVersionLabel = document.getElementById('app-version');
 const selfNameLabel = document.getElementById('self-name-label')!;
 const selfOnlineDot = document.getElementById('self-online-dot')!;
 const btnRenameSelf = document.getElementById('btn-rename-self') as HTMLButtonElement;
@@ -1002,6 +1004,10 @@ function applyLocaleToStaticDom(): void {
   setTextById('tab-room', t('私密房间', 'Private Room'));
   setTextById('btn-qr-share', t('扫码加入', 'QR Join'));
   btnRenameSelf.title = t('修改我的设备名称', 'Rename this device');
+  if (appGithubLink) {
+    appGithubLink.title = t('访问 GitHub 仓库 · deluxebear/sendany', 'Visit GitHub repository · deluxebear/sendany');
+    appGithubLink.setAttribute('aria-label', t('GitHub 仓库', 'GitHub Repository'));
+  }
   lobbyPanel.setAttribute('aria-label', t('在线终端发现', 'Nearby Online Devices'));
   sessionPanel.setAttribute('aria-label', t('点对点文件与文本会话', 'Peer File & Chat Session'));
 
@@ -1273,6 +1279,9 @@ async function bootstrap(): Promise<void> {
     const res = await fetch('/api/config');
     if (res.ok) {
       serverConfig = (await res.json()) as ServerConfig;
+      if (appVersionLabel && serverConfig.version) {
+        appVersionLabel.textContent = `v${serverConfig.version.replace(/^v/i, '')}`;
+      }
       helpCaSection.hidden = !serverConfig.hasLocalCa;
     }
   } catch {

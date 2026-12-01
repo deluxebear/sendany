@@ -12,7 +12,7 @@ import {
   type TransferProgressSnapshot,
   type TransportMode,
 } from '../transfer/protocol';
-import { triggerBrowserDownload } from '../transfer/receiver';
+import { isIosStandalonePwa, saveReceivedFile } from '../transfer/receiver';
 import {
   burstVerificationConfetti,
   launchPaperPlane,
@@ -596,9 +596,9 @@ export class SessionView {
             <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('撤回', 'Withdraw')}</button>
           `;
         } else if (item.status === 'completed' && item.direction === 'receive' && item.downloadFile) {
-          buttons = `
-            <button type="button" class="btn btn-ghost btn-icon transfer-redownload-btn" data-tact="save-again" data-tid="${escapeHtml(item.transferId)}" title="${t('重新导出保存到本地', 'Save a copy again')}" aria-label="${t('重新导出保存', 'Save copy')}">↓</button>
-          `;
+          buttons = isIosStandalonePwa()
+            ? `<button type="button" class="btn btn-primary transfer-save-btn" data-tact="save-again" data-tid="${escapeHtml(item.transferId)}" title="${t('保存到文件或相册', 'Save to Files or Photos')}">${t('保存', 'Save')}</button>`
+            : `<button type="button" class="btn btn-ghost btn-icon transfer-redownload-btn" data-tact="save-again" data-tid="${escapeHtml(item.transferId)}" title="${t('重新导出保存到本地', 'Save a copy again')}" aria-label="${t('重新导出保存', 'Save copy')}">↓</button>`;
         }
 
         const courierHtml =
@@ -690,7 +690,10 @@ export class SessionView {
         else if (act === 'save-again') {
           const item = this.transfers.find((x) => x.transferId === tid);
           if (item?.downloadFile) {
-            triggerBrowserDownload(item.downloadFile, item.downloadFilename || 'download');
+            void saveReceivedFile(
+              item.downloadFile,
+              item.downloadFilename || item.files[0]?.name || 'download',
+            );
           }
         }
       });
@@ -721,6 +724,10 @@ export class SessionView {
           return 'Saved to file';
         case '已通过浏览器原生流式下载保存':
           return 'Saved via native stream';
+        case '已接收 · 点保存存入文件/相册':
+          return 'Received · Tap Save to export';
+        case '已接收 · 点保存导出 ZIP':
+          return 'Received · Tap Save for ZIP';
         default:
           return summary;
       }
@@ -736,6 +743,10 @@ export class SessionView {
         return '已保存至所选文件';
       case 'Saved via native stream':
         return '已通过浏览器原生流式下载保存';
+      case 'Received · Tap Save to export':
+        return '已接收 · 点保存存入文件/相册';
+      case 'Received · Tap Save for ZIP':
+        return '已接收 · 点保存导出 ZIP';
       default:
         return summary;
     }

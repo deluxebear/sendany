@@ -45,6 +45,7 @@ pub struct AppState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientConfigResponse {
+    version: &'static str,
     requires_auth: bool,
     authenticated: bool,
     ice_servers: Vec<IceServerConfig>,
@@ -86,6 +87,7 @@ pub fn build_onboarding_router(state: AppState) -> Router {
 
 async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Json<ClientConfigResponse> {
     Json(ClientConfigResponse {
+        version: env!("CARGO_PKG_VERSION"),
         requires_auth: state.auth.requires_auth(),
         authenticated: state.auth.is_authorized(&headers),
         ice_servers: state.ice_servers,

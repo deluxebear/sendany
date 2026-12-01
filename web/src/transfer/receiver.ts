@@ -24,6 +24,23 @@ function isAppleSafariBrowser(): boolean {
   return /safari/i.test(ua) && !/chrome|crios|chromium|edg|edgios|firefox|fxios/i.test(ua);
 }
 
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iphone|ipad|ipod/i.test(ua)) return true;
+  return /macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+export function isIosStandalonePwa(): boolean {
+  if (!isIosDevice()) return false;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  if (nav.standalone === true) return true;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(display-mode: standalone)').matches;
+  }
+  return false;
+}
+
 interface FileSystemWritableLike {
   write(data: { type: 'write'; position: number; data: Uint8Array } | Uint8Array): Promise<void>;
   close(): Promise<void>;
@@ -179,6 +196,48 @@ export function triggerBrowserDownload(file: Blob, filename: string): void {
   }
 }
 
+function openBlobInNewSheet(file: Blob): void {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function saveReceivedFile(file: Blob, filename: string): Promise<void> {
+  if (!isIosStandalonePwa()) {
+    triggerBrowserDownload(file, filename);
+    return;
+  }
+
+  const shareFile =
+    typeof File !== 'undefined' && file instanceof File && file.name === filename
+      ? file
+      : new File([file], filename, { type: file.type || 'application/octet-stream' });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    (!navigator.canShare || navigator.canShare({ files: [shareFile] }))
+  ) {
+    try {
+      await navigator.share({ files: [shareFile], title: filename });
+      return;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+    }
+  }
+
+  openBlobInNewSheet(shareFile);
+}
+
 export class TransferReceiver {
   private readonly jobs = new Map<string, IncomingTransferJob>();
   private readonly tagIndex = new Map<number, IncomingTransferJob>();
@@ -263,7 +322,9 @@ export class TransferReceiver {
 
     const canUsePicker = !options?.autoAccepted;
     const hasFsaFile = canUsePicker && typeof w.showSaveFilePicker === 'function';
+    const iosStandalone = isIosStandalonePwa();
     const useNativeRelay =
+      !iosStandalone &&
       job.transportMode === 'lan-stream' &&
       !job.isFolder &&
       job.files.length === 1 &&
@@ -1320,6 +1381,8 @@ export class TransferReceiver {
       return;
     }
 
+    const iosStandalone = isIosStandalonePwa();
+
     if (job.sinkKind === 'fsa-dir') {
       job.sinkSummary = t('已写入所选文件夹', 'Saved to folder');
     } else if (job.sinkKind === 'fsa-file') {
@@ -1330,15 +1393,32 @@ export class TransferReceiver {
         key: job.opfsZipKey,
       });
       job.downloadFile = res.file;
-      job.sinkSummary = t('已打包为 ZIP 下载', 'Saved as ZIP');
-      triggerBrowserDownload(res.file, job.downloadFilename || 'SendAny-Files.zip');
+      if (iosStandalone) {
+        job.sinkSummary = t('已接收 · 点保存导出 ZIP', 'Received · Tap Save for ZIP');
+      } else {
+        job.sinkSummary = t('已打包为 ZIP 下载', 'Saved as ZIP');
+        triggerBrowserDownload(res.file, job.downloadFilename || 'SendAny-Files.zip');
+      }
     } else if (job.sinkKind === 'opfs-file' && job.downloadFile) {
-      job.sinkSummary = t('已完成下载', 'Saved');
-      triggerBrowserDownload(job.downloadFile, job.downloadFilename || fileMeta.name);
+      if (iosStandalone) {
+        job.sinkSummary = t('已接收 · 点保存存入文件/相册', 'Received · Tap Save to export');
+      } else {
+        job.sinkSummary = t('已完成下载', 'Saved');
+        triggerBrowserDownload(job.downloadFile, job.downloadFilename || fileMeta.name);
+      }
     } else if (job.sinkKind === 'blob' && job.completedBlobs) {
-      job.sinkSummary = t('已完成下载', 'Saved');
-      for (const entry of job.completedBlobs) {
-        triggerBrowserDownload(entry.blob, entry.file.name);
+      if (iosStandalone) {
+        if (!job.downloadFile && job.completedBlobs[0]) {
+          const first = job.completedBlobs[0];
+          job.downloadFile = new File([first.blob], first.file.name, { type: first.file.mime });
+          job.downloadFilename = first.file.name;
+        }
+        job.sinkSummary = t('已接收 · 点保存存入文件/相册', 'Received · Tap Save to export');
+      } else {
+        job.sinkSummary = t('已完成下载', 'Saved');
+        for (const entry of job.completedBlobs) {
+          triggerBrowserDownload(entry.blob, entry.file.name);
+        }
       }
     }
 
@@ -1373,6 +1453,7 @@ export class TransferReceiver {
       if (job.autoCleanupTimer) {
         clearTimeout(job.autoCleanupTimer);
       }
+      const cleanupDelayMs = iosStandalone ? 10 * 60_000 : 120_000;
       job.autoCleanupTimer = window.setTimeout(() => {
         job.autoCleanupTimer = null;
         if (job.downloadFile) {
@@ -1380,7 +1461,7 @@ export class TransferReceiver {
           void this.cleanupJobFiles(job);
           this.emit(this.snapshot(job));
         }
-      }, 120_000);
+      }, cleanupDelayMs);
     }
 
     this.emit(this.snapshot(job));

@@ -29,6 +29,7 @@ export interface PeerInfo {
 }
 
 export interface ServerConfig {
+  version?: string;
   requiresAuth: boolean;
   authenticated: boolean;
   iceServers: RTCIceServer[];
