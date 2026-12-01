@@ -49,8 +49,8 @@ jobs:
 
   build-binary:
     needs: build-web
-    fail-fast: false
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
