@@ -314,6 +314,34 @@ dialog::backdrop {
   gap: 0.18rem;
 }
 
+.incoming-auto-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.incoming-auto-check input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--mint);
+  flex-shrink: 0;
+}
+
+.image-preview-img {
+  max-width: 100%;
+  max-height: 70dvh;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  display: block;
+  margin: 0 auto;
+}
+
 @supports not selector(:popover-open) {
   [popover]:not(.\:popover-open) {
     display: none;

@@ -12,6 +12,7 @@ export interface PeerInfo {
   name: string;
   deviceType: DeviceType;
   room: string;
+  clientId?: string;
 }
 
 export interface ServerConfig {

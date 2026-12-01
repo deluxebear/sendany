@@ -1,9 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ArcadeStatsManager, getSpeedGrade } from '../../ui/arcade-stats';
+import {
+  clearChatHistory,
+  getPeerStorageKey,
+  loadChatDraft,
+  loadChatHistory,
+  saveChatDraft,
+  saveChatHistory,
+} from '../../ui/chat-storage';
+import { classifyFileType, isImageFile, renderFileTypeIconSvg } from '../../ui/icons';
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
 import { StreamingStoreZipWriter } from '../store-zip';
 import { sanitizeRelativePath, collectFromClipboardData } from '../folder-reader';
@@ -249,5 +258,57 @@ describe('ArcadeStatsManager & getSpeedGrade', () => {
     const reloaded = new ArcadeStatsManager(storage);
     expect(reloaded.getSnapshot().score).toBe(r1.earnedScore);
     expect(reloaded.getSnapshot().level).toBe(r1.newLevel);
+  });
+});
+
+describe('File type classification & local chat persistence', () => {
+  it('classifies common file extensions and MIME types accurately', () => {
+    expect(classifyFileType('vacation.PNG', 'image/png', false)).toBe('image');
+    expect(classifyFileType('clip.mp4', '', false)).toBe('video');
+    expect(classifyFileType('song.flac', 'audio/flac', false)).toBe('audio');
+    expect(classifyFileType('report.pdf', 'application/pdf', false)).toBe('pdf');
+    expect(classifyFileType('bundle.zip', 'application/zip', false)).toBe('archive');
+    expect(classifyFileType('notes.docx', '', false)).toBe('doc');
+    expect(classifyFileType('budget.xlsx', '', false)).toBe('sheet');
+    expect(classifyFileType('deck.pptx', '', false)).toBe('slide');
+    expect(classifyFileType('main.rs', '', false)).toBe('code');
+    expect(classifyFileType('installer.dmg', '', false)).toBe('app');
+    expect(classifyFileType('photos', '', true)).toBe('folder');
+    expect(classifyFileType('unknown.xyz', '', false)).toBe('file');
+    expect(isImageFile('photo.webp', '')).toBe(true);
+    expect(isImageFile('archive.tar.gz', 'application/gzip')).toBe(false);
+    expect(renderFileTypeIconSvg('report.pdf', 'application/pdf')).toContain('PDF');
+  });
+
+  it('persists and clears peer chat history and unsent drafts in localStorage', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+
+    const key = getPeerStorageKey({ clientId: 'peer-cid-1', name: 'MacBook' });
+    expect(key).toBe('cid:peer-cid-1');
+    expect(getPeerStorageKey({ name: 'Safari-Guest' })).toBe('name:Safari-Guest');
+
+    saveChatHistory(key, [
+      { id: 'm1', peerId: 'ws-old', fromSelf: true, text: 'hello', sentAt: 1000, isNew: true },
+      { id: 'm2', peerId: 'ws-old', fromSelf: false, text: 'world', sentAt: 2000, isNew: true },
+    ]);
+    const restored = loadChatHistory(key, 'ws-new');
+    expect(restored).toHaveLength(2);
+    expect(restored[0].peerId).toBe('ws-new');
+    expect(restored[0].isNew).toBe(false);
+    expect(restored[1].text).toBe('world');
+
+    saveChatDraft(key, 'unsent draft line');
+    expect(loadChatDraft(key)).toBe('unsent draft line');
+    saveChatDraft(key, '   ');
+    expect(loadChatDraft(key)).toBe('');
+
+    clearChatHistory(key);
+    expect(loadChatHistory(key, 'ws-new')).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });

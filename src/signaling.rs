@@ -19,6 +19,8 @@ pub struct PeerInfo {
     pub name: String,
     pub device_type: String,
     pub room: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -239,16 +241,18 @@ impl SignalingState {
                             room,
                             client_id,
                         } => {
+                            let clean_client_id = sanitize_client_id(client_id);
                             let info = PeerInfo {
                                 id: peer_id.clone(),
                                 name: sanitize_name(&name),
                                 device_type: sanitize_device_type(&device_type),
                                 room: normalize_room(room.as_deref()),
+                                client_id: clean_client_id.clone(),
                             };
                             registered = true;
                             self.register_or_move_peer(
                                 info,
-                                sanitize_client_id(client_id),
+                                clean_client_id,
                                 remote_ip,
                                 tx.clone(),
                                 evict_tx.clone(),
@@ -559,6 +563,7 @@ mod tests {
                     name: "Other".into(),
                     device_type: "desktop".into(),
                     room: "lobby".into(),
+                    client_id: Some("cid-other".into()),
                 },
                 Some("cid-other".into()),
                 other_ip,
@@ -576,6 +581,7 @@ mod tests {
                     name: "OldBrowser".into(),
                     device_type: "laptop".into(),
                     room: "lobby".into(),
+                    client_id: Some("cid-browser-1".into()),
                 },
                 Some("cid-browser-1".into()),
                 lan_ip,
@@ -594,6 +600,7 @@ mod tests {
                     name: "NewBrowser".into(),
                     device_type: "laptop".into(),
                     room: "lobby".into(),
+                    client_id: Some("cid-browser-2".into()),
                 },
                 Some("cid-browser-2".into()),
                 lan_ip,
@@ -629,6 +636,7 @@ mod tests {
                     name: "Local1".into(),
                     device_type: "laptop".into(),
                     room: "lobby".into(),
+                    client_id: Some("cid-1".into()),
                 },
                 Some("cid-1".into()),
                 lo,
@@ -646,6 +654,7 @@ mod tests {
                     name: "Local2".into(),
                     device_type: "laptop".into(),
                     room: "lobby".into(),
+                    client_id: Some("cid-2".into()),
                 },
                 Some("cid-2".into()),
                 lo,

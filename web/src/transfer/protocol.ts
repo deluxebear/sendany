@@ -169,6 +169,7 @@ export interface TransferProgressSnapshot {
   sinkSummary?: string;
   downloadFile?: File;
   downloadFilename?: string;
+  previewUrl?: string;
   cleanupHandle?: () => Promise<void>;
 }
 

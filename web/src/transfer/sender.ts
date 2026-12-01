@@ -15,6 +15,7 @@ import {
   finalizeBlockTreeHash,
   sha256Block,
 } from './sha256';
+import { isImageFile } from '../ui/icons';
 
 export interface PeerTransport {
   peerId: string;
@@ -55,6 +56,7 @@ interface OutgoingTransferJob {
   restartLoopNeeded: boolean;
   speedMeter: SlidingSpeedMeter;
   telemetryTimer: number | null;
+  previewUrl?: string;
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
@@ -151,6 +153,13 @@ export class TransferSender {
       restartLoopNeeded: false,
       speedMeter: new SlidingSpeedMeter(2000),
       telemetryTimer: null,
+      previewUrl:
+        !isFolder &&
+        items.length >= 1 &&
+        isImageFile(items[0].name, items[0].mime) &&
+        typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(items[0].file)
+          : undefined,
     };
 
     this.jobs.set(transferId, job);
@@ -908,6 +917,7 @@ export class TransferSender {
       status: job.status,
       verifiedCount: job.verifiedCount,
       errorMessage: job.errorMessage,
+      previewUrl: job.previewUrl,
     };
   }
 

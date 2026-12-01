@@ -25,6 +25,14 @@ import { renderSchemeIconSvg, renderSoundIconSvg } from './ui/icons';
 import { LobbyView } from './ui/lobby';
 import { renderQrSvg } from './ui/qr';
 import { SessionView, type ChatMessageItem } from './ui/session';
+import {
+  clearChatHistory,
+  getPeerStorageKey,
+  loadChatDraft,
+  loadChatHistory,
+  saveChatDraft,
+  saveChatHistory,
+} from './ui/chat-storage';
 import { ArcadeStatsManager } from './ui/arcade-stats';
 import { SoundEngine } from './ui/sound';
 import { ThemeManager } from './ui/theme';
@@ -34,6 +42,7 @@ const STORAGE_NAME_KEY = 'sendany_device_name';
 const STORAGE_ROOM_KEY = 'sendany_last_room';
 const STORAGE_CLIENT_ID_KEY = 'sendany_client_id';
 const STORAGE_TRANSPORT_MODE_KEY = 'sendany_transport_mode';
+const STORAGE_AUTO_ACCEPT_KEY = 'sendany_auto_accept';
 
 const toast = new ToastManager();
 const themeManager = new ThemeManager();
@@ -55,14 +64,20 @@ const tabLobby = document.getElementById('tab-lobby')!;
 const tabRoom = document.getElementById('tab-room')!;
 const btnSchemeToggle = document.getElementById('btn-scheme-toggle') as HTMLButtonElement;
 const btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
+const btnAutoAccept = document.getElementById('btn-auto-accept') as HTMLButtonElement;
 const btnTransportMode = document.getElementById('btn-transport-mode') as HTMLButtonElement;
 
 // Dialog elements
 const incomingDialog = document.getElementById('incoming-dialog') as HTMLDialogElement;
 const incomingDesc = document.getElementById('incoming-dialog-desc')!;
 const incomingModePanel = document.getElementById('incoming-mode-panel')!;
+const incomingAutoAcceptCheck = document.getElementById('incoming-auto-accept-check') as HTMLInputElement;
 const incomingAcceptBtn = document.getElementById('incoming-accept-btn') as HTMLButtonElement;
 const incomingRejectBtn = document.getElementById('incoming-reject-btn') as HTMLButtonElement;
+
+const imagePreviewDialog = document.getElementById('image-preview-dialog') as HTMLDialogElement;
+const imagePreviewTitle = document.getElementById('image-preview-title')!;
+const imagePreviewImg = document.getElementById('image-preview-img') as HTMLImageElement;
 
 const roomDialog = document.getElementById('room-dialog') as HTMLDialogElement;
 const roomQrBox = document.getElementById('room-qr-box')!;
@@ -110,11 +125,31 @@ let peers: PeerInfo[] = [];
 let selectedPeerId: string | null = null;
 const savedTransportMode = localStorage.getItem(STORAGE_TRANSPORT_MODE_KEY);
 let transportMode: TransportMode = savedTransportMode === 'webrtc' ? 'webrtc' : 'lan-stream';
+let autoAccept = localStorage.getItem(STORAGE_AUTO_ACCEPT_KEY) === 'true';
 const rtcSnapshots = new Map<string, PeerConnectionSnapshot>();
-const chatByPeer = new Map<string, ChatMessageItem[]>();
+const chatByPeerKey = new Map<string, ChatMessageItem[]>();
 const pendingOfferQueue: TransferProgressSnapshot[] = [];
 let activeIncomingTransferId: string | null = null;
 let activeIncomingMode: TransportMode = 'lan-stream';
+
+function getPeerKeyForId(peerId: string): string {
+  const peer = peers.find((p) => p.id === peerId);
+  return peer ? getPeerStorageKey(peer) : `id:${peerId}`;
+}
+
+function getChatMessagesForPeer(peer: PeerInfo): ChatMessageItem[] {
+  const key = getPeerStorageKey(peer);
+  let list = chatByPeerKey.get(key);
+  if (!list) {
+    list = loadChatHistory(key, peer.id);
+    chatByPeerKey.set(key, list);
+  } else {
+    for (const m of list) {
+      m.peerId = peer.id;
+    }
+  }
+  return list;
+}
 
 // Core engines
 const signaling = new SignalingClient(myName, deviceType, currentRoom, clientId);
@@ -246,6 +281,23 @@ const sessionView = new SessionView(sessionPanel, {
     lobbyView.emitArrival(peerId, rewardTextByTransfer.get(transferId));
   },
   getPeerTargetElement: (peerId) => lobbyView.getPeerCardElement(peerId),
+  onClearChat: (peerId) => {
+    const key = getPeerKeyForId(peerId);
+    chatByPeerKey.set(key, []);
+    clearChatHistory(key);
+    refreshSessionView();
+    void toast.show('已清空与该设备的本地聊天记录', 'info', 2200);
+  },
+  onPreviewImage: (url, title) => {
+    imagePreviewTitle.textContent = title;
+    imagePreviewImg.src = url;
+    imagePreviewImg.alt = title;
+    imagePreviewDialog.showModal();
+  },
+  getDraft: (peerId) => loadChatDraft(getPeerKeyForId(peerId)),
+  onDraftChange: (peerId, text) => {
+    saveChatDraft(getPeerKeyForId(peerId), text);
+  },
 });
 
 function sendSelectionToPeer(peerId: string, selection: CollectedSelection): void {
@@ -273,9 +325,12 @@ function sendTextToPeer(peerId: string, text: string): void {
   const sentAt = Date.now();
   try {
     transport.sendControl({ type: 'text', id, text, sentAt });
-    const list = chatByPeer.get(peerId) ?? [];
+    const peer = peers.find((p) => p.id === peerId);
+    const key = peer ? getPeerStorageKey(peer) : getPeerKeyForId(peerId);
+    const list = peer ? getChatMessagesForPeer(peer) : (chatByPeerKey.get(key) ?? []);
     list.push({ id, peerId, fromSelf: true, text, sentAt, isNew: true });
-    chatByPeer.set(peerId, list);
+    chatByPeerKey.set(key, list);
+    saveChatHistory(key, list);
     refreshSessionView();
   } catch {
     void toast.show('P2P 直连尚未就绪，请稍候再试', 'warn', 2800);
@@ -285,7 +340,9 @@ function sendTextToPeer(peerId: string, text: string): void {
 function handlePeerControl(transport: PeerTransport, msg: ControlMessage): void {
   if (msg.type === 'text') {
     sound.playChatReceive();
-    const list = chatByPeer.get(transport.peerId) ?? [];
+    const peer = peers.find((p) => p.id === transport.peerId);
+    const key = peer ? getPeerStorageKey(peer) : getPeerKeyForId(transport.peerId);
+    const list = peer ? getChatMessagesForPeer(peer) : (chatByPeerKey.get(key) ?? []);
     list.push({
       id: msg.id,
       peerId: transport.peerId,
@@ -294,7 +351,8 @@ function handlePeerControl(transport: PeerTransport, msg: ControlMessage): void 
       sentAt: msg.sentAt,
       isNew: true,
     });
-    chatByPeer.set(transport.peerId, list);
+    chatByPeerKey.set(key, list);
+    saveChatHistory(key, list);
     if (selectedPeerId !== transport.peerId) {
       const peerName = peers.find((p) => p.id === transport.peerId)?.name || '对方';
       void toast.show(`收到来自 ${peerName} 的消息`, 'info', 3600);
@@ -342,6 +400,7 @@ function showNextIncomingModal(): void {
   if (incomingDialog.open || pendingOfferQueue.length === 0) return;
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
+  incomingAutoAcceptCheck.checked = false;
   const senderName = peers.find((p) => p.id === offer.peerId)?.name || '局域网设备';
   const proposedMode: TransportMode = offer.transportMode === 'lan-stream' ? 'lan-stream' : 'webrtc';
   incomingDesc.textContent = `${senderName} 想向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
@@ -420,7 +479,7 @@ function refreshSessionView(): void {
     ...sender.getJobsForPeer(peer.id),
     ...receiver.getJobsForPeer(peer.id),
   ];
-  const msgs = chatByPeer.get(peer.id) ?? [];
+  const msgs = getChatMessagesForPeer(peer);
   sessionView.setSessionData(peer, rtcSnap, combinedTransfers, msgs);
 }
 
@@ -566,6 +625,20 @@ sender.onModeNegotiated((info) => {
 receiver.onUpdate((snap) => handleTransferProgressUpdate(snap));
 receiver.onIncomingOffer((snap) => {
   sound.playIncomingOffer();
+  if (autoAccept) {
+    const senderName = peers.find((p) => p.id === snap.peerId)?.name || '局域网设备';
+    const proposedMode: TransportMode = snap.transportMode === 'lan-stream' ? 'lan-stream' : 'webrtc';
+    const chosenMode: TransportMode =
+      proposedMode === 'webrtc' ? 'webrtc' : transportMode;
+    selectedPeerId = snap.peerId;
+    appShell.dataset.sessionOpen = 'true';
+    appShell.dataset.mobileView = 'session';
+    lobbyView.setSelectedPeer(snap.peerId);
+    refreshSessionView();
+    void receiver.acceptOffer(snap.transferId, chosenMode, { autoAccepted: true });
+    void toast.show(`⚡ 已自动接收来自 ${senderName} 的「${snap.title}」`, 'info', 2800);
+    return;
+  }
   pendingOfferQueue.push(snap);
   showNextIncomingModal();
 });
@@ -640,10 +713,20 @@ wireDialogEnhancements(roomDialog);
 wireDialogEnhancements(renameDialog);
 wireDialogEnhancements(authDialog);
 wireDialogEnhancements(helpDialog);
+wireDialogEnhancements(imagePreviewDialog, () => {
+  imagePreviewImg.src = '';
+});
+
+document.getElementById('image-preview-close')?.addEventListener('click', () => {
+  void closeTopLayerDialog(imagePreviewDialog);
+});
 
 incomingAcceptBtn.addEventListener('click', () => {
   const tid = activeIncomingTransferId;
   const chosenMode = activeIncomingMode;
+  if (incomingAutoAcceptCheck.checked && !autoAccept) {
+    setAutoAccept(true, true);
+  }
   if (tid) void receiver.acceptOffer(tid, chosenMode);
   void closeTopLayerDialog(incomingDialog);
 });
@@ -758,10 +841,43 @@ function syncTransportModeButton(): void {
   lobbyView.setTransportMode(transportMode);
 }
 
+function syncAutoAcceptButton(): void {
+  btnAutoAccept.dataset.enabled = autoAccept ? 'true' : 'false';
+  btnAutoAccept.setAttribute('aria-pressed', autoAccept ? 'true' : 'false');
+  const iconEl = btnAutoAccept.querySelector('.auto-accept-icon');
+  const labelEl = btnAutoAccept.querySelector('.auto-accept-label');
+  if (iconEl) iconEl.textContent = autoAccept ? '📥' : '🛡️';
+  if (labelEl) labelEl.textContent = autoAccept ? '自动接收' : '确认接收';
+  btnAutoAccept.title = autoAccept
+    ? '当前：免确认自动接收来件并直接保存 · 点击恢复弹窗确认'
+    : '当前：收到文件时弹窗确认 · 点击开启免确认自动接收';
+}
+
+function setAutoAccept(next: boolean, announce = true): void {
+  autoAccept = next;
+  localStorage.setItem(STORAGE_AUTO_ACCEPT_KEY, next ? 'true' : 'false');
+  syncAutoAcceptButton();
+  if (announce) {
+    void toast.show(
+      next
+        ? '已开启「📥 免确认自动接收」，收到文件将自动保存到默认目录'
+        : '已恢复「🛡️ 接收前弹窗确认」',
+      'info',
+      2800,
+    );
+  }
+}
+
 lobbyView.setArcadeStats(arcadeStats.getSnapshot());
 syncAppearanceControls();
 syncSoundButton();
+syncAutoAcceptButton();
 syncTransportModeButton();
+
+btnAutoAccept.addEventListener('click', () => {
+  sound.playToggle();
+  setAutoAccept(!autoAccept, true);
+});
 
 btnTransportMode.addEventListener('click', () => {
   transportMode = transportMode === 'lan-stream' ? 'webrtc' : 'lan-stream';

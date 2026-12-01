@@ -42,6 +42,17 @@
           <button type="button" class="btn btn-ghost btn-icon" id="btn-sound-toggle" aria-label="切换触觉提示音" title="开启 / 静音提示音" aria-pressed="true"></button>
           <button
             type="button"
+            class="auto-accept-pill-btn"
+            id="btn-auto-accept"
+            data-enabled="false"
+            aria-pressed="false"
+            title="当前：收到文件时弹窗确认 · 点击开启免确认自动接收"
+          >
+            <span class="auto-accept-icon" aria-hidden="true">🛡️</span>
+            <span class="auto-accept-label">确认接收</span>
+          </button>
+          <button
+            type="button"
             class="transport-pill-btn"
             id="btn-transport-mode"
             data-mode="lan-stream"
@@ -70,6 +81,10 @@
         </div>
         <p class="dialog-desc" id="incoming-dialog-desc"></p>
         <div class="incoming-mode-panel" id="incoming-mode-panel"></div>
+        <label class="incoming-auto-check">
+          <input type="checkbox" id="incoming-auto-accept-check" />
+          <span>以后免确认自动接收文件（直接保存到默认下载目录）</span>
+        </label>
         <div class="dialog-actions">
           <button type="button" class="btn btn-danger-soft" id="incoming-reject-btn">拒绝</button>
           <button type="button" class="btn btn-primary" id="incoming-accept-btn" autofocus>同意并保存</button>
@@ -158,6 +173,17 @@
         <div class="dialog-actions">
           <button type="button" class="btn btn-soft" id="help-ok-btn">知道了</button>
         </div>
+      </div>
+    </dialog>
+
+    <!-- Image thumbnail lightbox preview -->
+    <dialog id="image-preview-dialog" closedby="any" aria-labelledby="image-preview-title">
+      <div class="dialog-body">
+        <div class="dialog-header">
+          <h1 class="dialog-title" id="image-preview-title">图片预览</h1>
+          <button type="button" class="btn btn-ghost btn-icon" id="image-preview-close" aria-label="关闭">×</button>
+        </div>
+        <img id="image-preview-img" class="image-preview-img" alt="" />
       </div>
     </dialog>
 

@@ -20,8 +20,10 @@ import {
   launchWingedParcel,
 } from './animations';
 import {
+  classifyFileType,
   pickAvatarPalette,
   renderDeviceMascotSvg,
+  renderFileTypeIconSvg,
   renderVerifiedCheckSvg,
   renderWingedParcelSvg,
 } from './icons';
@@ -51,6 +53,10 @@ export interface SessionCallbacks {
   onCopySuccess: () => void;
   onTransferCompleted?: (peerId: string, transferId: string) => void;
   getPeerTargetElement: (peerId: string) => HTMLElement | null;
+  onClearChat?: (peerId: string) => void;
+  onPreviewImage?: (url: string, title: string) => void;
+  getDraft?: (peerId: string) => string;
+  onDraftChange?: (peerId: string, text: string) => void;
 }
 
 export class SessionView {
@@ -262,9 +268,19 @@ export class SessionView {
     const chatInput = this.container.querySelector<HTMLTextAreaElement>('#chat-input')!;
     const sendBtn = this.container.querySelector<HTMLButtonElement>('#chat-send-btn')!;
 
+    const savedDraft = this.callbacks.getDraft?.(peer.id) ?? '';
+    if (savedDraft) {
+      chatInput.value = savedDraft;
+      chatInput.style.height = 'auto';
+      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+    }
+
     chatInput.addEventListener('input', () => {
       chatInput.style.height = 'auto';
       chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+      if (this.activePeer) {
+        this.callbacks.onDraftChange?.(this.activePeer.id, chatInput.value);
+      }
     });
 
     chatInput.addEventListener('keydown', (event) => {
@@ -313,6 +329,7 @@ export class SessionView {
         launchPaperPlane(sendBtn, targetEl);
         chatInput.value = '';
         chatInput.style.height = 'auto';
+        this.callbacks.onDraftChange?.(this.activePeer.id, '');
       }
     });
 
@@ -338,7 +355,7 @@ export class SessionView {
       .map((att, idx) => {
         const thumb = att.previewUrl
           ? `<img class="att-thumb" src="${att.previewUrl}" alt="" />`
-          : `<span class="att-file-badge" aria-hidden="true">📄</span>`;
+          : `<span class="att-file-badge" aria-hidden="true">${renderFileTypeIconSvg(att.item.name, att.item.mime, false, 24)}</span>`;
         return `
           <div class="att-chip">
             ${thumb}
@@ -458,7 +475,7 @@ export class SessionView {
     const structureSig = this.transfers
       .map(
         (t) =>
-          `${t.transferId}:${t.status}:${t.direction}:${t.transportMode ?? 'webrtc'}:${t.canPause !== false ? 1 : 0}:${Boolean(t.downloadFile)}:${Boolean(t.cleanupHandle)}`,
+          `${t.transferId}:${t.status}:${t.direction}:${t.transportMode ?? 'webrtc'}:${t.canPause !== false ? 1 : 0}:${Boolean(t.downloadFile)}:${Boolean(t.cleanupHandle)}:${Boolean(t.previewUrl)}`,
       )
       .join('|');
 
@@ -537,9 +554,37 @@ export class SessionView {
         const verifiedBadge =
           t.status === 'completed' ? `<span aria-hidden="true">${renderVerifiedCheckSvg(20)}</span>` : '';
 
+        const firstFile = t.files[0];
+        const fileKind = classifyFileType(
+          firstFile?.name ?? t.title,
+          firstFile?.mime ?? '',
+          t.isFolder || t.files.length > 1,
+        );
+        const countBadge =
+          t.files.length > 1 ? `<span class="transfer-thumb-count">×${t.files.length}</span>` : '';
+        const mediaHtml = t.previewUrl
+          ? `<div class="transfer-media">
+              <button
+                type="button"
+                class="transfer-thumb-btn"
+                data-preview-url="${escapeHtml(t.previewUrl)}"
+                data-preview-title="${escapeHtml(t.title)}"
+                title="点击查看大图预览"
+              >
+                <img class="transfer-thumb" src="${escapeHtml(t.previewUrl)}" alt="${escapeHtml(t.title)}" />
+                ${countBadge}
+              </button>
+            </div>`
+          : `<div class="transfer-media">
+              <span class="transfer-type-icon" data-kind="${fileKind}" aria-hidden="true">
+                ${renderFileTypeIconSvg(firstFile?.name ?? t.title, firstFile?.mime ?? '', t.isFolder || t.files.length > 1, 28)}
+              </span>
+            </div>`;
+
         return `
           <article class="transfer-row" data-tid="${escapeHtml(t.transferId)}" data-status="${t.status}">
             <div class="transfer-row-top">
+              ${mediaHtml}
               <div class="transfer-file-info">
                 <div class="transfer-file-title" style="display:flex;align-items:center;gap:0.4rem;">
                   ${verifiedBadge}
@@ -599,6 +644,16 @@ export class SessionView {
         }
       });
     });
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-preview-url]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const url = btn.dataset.previewUrl;
+        const title = btn.dataset.previewTitle || '图片预览';
+        if (url) {
+          this.callbacks.onPreviewImage?.(url, title);
+        }
+      });
+    });
   }
 
   private formatTransferModeTag(t: TransferProgressSnapshot): string {
@@ -648,25 +703,41 @@ export class SessionView {
       return;
     }
 
-    feedEl.innerHTML = this.messages
-      .map((m) => {
-        const timeStr = new Date(m.sentAt).toLocaleTimeString('zh-CN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        const newClass = m.isNew ? 'is-new' : '';
-        m.isNew = false;
-        return `
-          <div class="chat-bubble-row ${newClass}" data-self="${m.fromSelf}">
-            <div class="chat-bubble">${escapeHtml(m.text)}</div>
-            <div class="chat-meta-row">
-              <button type="button" class="chat-copy-btn" data-copy-id="${escapeHtml(m.id)}">复制</button>
-              <span class="chat-time tabular">${timeStr}</span>
+    const historyHeaderHtml =
+      this.messages.length > 0
+        ? `<div class="chat-history-bar">
+            <span>已本地保存 ${this.messages.length} 条消息</span>
+            <button type="button" class="chat-clear-btn" id="btn-clear-chat">清空记录</button>
+          </div>`
+        : '';
+
+    feedEl.innerHTML =
+      historyHeaderHtml +
+      this.messages
+        .map((m) => {
+          const timeStr = new Date(m.sentAt).toLocaleTimeString('zh-CN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const newClass = m.isNew ? 'is-new' : '';
+          m.isNew = false;
+          return `
+            <div class="chat-bubble-row ${newClass}" data-self="${m.fromSelf}">
+              <div class="chat-bubble">${escapeHtml(m.text)}</div>
+              <div class="chat-meta-row">
+                <button type="button" class="chat-copy-btn" data-copy-id="${escapeHtml(m.id)}">复制</button>
+                <span class="chat-time tabular">${timeStr}</span>
+              </div>
             </div>
-          </div>
-        `;
-      })
-      .join('');
+          `;
+        })
+        .join('');
+
+    feedEl.querySelector<HTMLButtonElement>('#btn-clear-chat')?.addEventListener('click', () => {
+      if (this.activePeer) {
+        this.callbacks.onClearChat?.(this.activePeer.id);
+      }
+    });
 
     feedEl.querySelectorAll<HTMLButtonElement>('[data-copy-id]').forEach((btn) => {
       btn.addEventListener('click', async () => {

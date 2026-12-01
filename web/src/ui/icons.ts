@@ -125,3 +125,112 @@ export function renderRelayServerSvg(size = 28): string {
     <path d="M20.5 14.5L17.5 19H21.5L18.5 23.5" stroke="#f59e0b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 }
+
+export type FileIconKind =
+  | 'folder'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'archive'
+  | 'pdf'
+  | 'doc'
+  | 'sheet'
+  | 'slide'
+  | 'code'
+  | 'app'
+  | 'file';
+
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'heic', 'heif', 'ico']);
+const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'flv', 'wmv']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus', 'wma']);
+const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'zst', 'tgz']);
+const DOC_EXTS = new Set(['doc', 'docx', 'rtf', 'txt', 'md', 'markdown', 'pages', 'odt']);
+const SHEET_EXTS = new Set(['xls', 'xlsx', 'csv', 'tsv', 'numbers', 'ods']);
+const SLIDE_EXTS = new Set(['ppt', 'pptx', 'key', 'odp']);
+const CODE_EXTS = new Set([
+  'js', 'ts', 'tsx', 'jsx', 'mjs', 'cjs', 'py', 'rs', 'go', 'java', 'kt', 'swift',
+  'c', 'cc', 'cpp', 'h', 'hpp', 'css', 'scss', 'html', 'htm', 'json', 'yaml', 'yml',
+  'toml', 'xml', 'sql', 'sh', 'bash', 'zsh', 'vue', 'svelte', 'php', 'rb',
+]);
+const APP_EXTS = new Set(['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'ipa', 'appimage', 'iso', 'bin']);
+
+function fileExt(filename: string): string {
+  const base = filename.split(/[\\/]/).pop() ?? filename;
+  const idx = base.lastIndexOf('.');
+  if (idx <= 0 || idx === base.length - 1) return '';
+  return base.slice(idx + 1).toLowerCase();
+}
+
+export function isImageFile(filename: string, mime = ''): boolean {
+  if (mime.toLowerCase().startsWith('image/')) return true;
+  return IMAGE_EXTS.has(fileExt(filename));
+}
+
+export function classifyFileType(filename: string, mime = '', isFolder = false): FileIconKind {
+  if (isFolder) return 'folder';
+  const m = mime.toLowerCase();
+  const ext = fileExt(filename);
+  if (m.startsWith('image/') || IMAGE_EXTS.has(ext)) return 'image';
+  if (m.startsWith('video/') || VIDEO_EXTS.has(ext)) return 'video';
+  if (m.startsWith('audio/') || AUDIO_EXTS.has(ext)) return 'audio';
+  if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (ARCHIVE_EXTS.has(ext) || m.includes('zip') || m.includes('compressed') || m.includes('archive')) return 'archive';
+  if (SHEET_EXTS.has(ext)) return 'sheet';
+  if (SLIDE_EXTS.has(ext)) return 'slide';
+  if (DOC_EXTS.has(ext) || m.startsWith('text/plain') || m === 'text/markdown') return 'doc';
+  if (CODE_EXTS.has(ext) || m.includes('json') || m.includes('javascript') || m.includes('typescript')) return 'code';
+  if (APP_EXTS.has(ext)) return 'app';
+  return 'file';
+}
+
+export function renderFileTypeIconSvg(
+  filename: string,
+  mime = '',
+  isFolder = false,
+  size = 28,
+): string {
+  const kind = classifyFileType(filename, mime, isFolder);
+
+  if (kind === 'folder') {
+    return `<svg viewBox="0 0 32 32" width="${size}" height="${size}" fill="none" aria-hidden="true">
+      <path d="M4 9.5A2.5 2.5 0 0 1 6.5 7h5.2l2.1 2.5H25.5A2.5 2.5 0 0 1 28 12v12.5A2.5 2.5 0 0 1 25.5 27h-19A2.5 2.5 0 0 1 4 24.5V9.5Z" fill="#f59e0b" fill-opacity="0.18" stroke="#d97706" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M4 13h24" stroke="#d97706" stroke-width="1.5" opacity="0.65"/>
+    </svg>`;
+  }
+
+  const palette: Record<Exclude<FileIconKind, 'folder'>, { stroke: string; fill: string; badge?: string }> = {
+    image: { stroke: '#ec4899', fill: '#ec4899' },
+    video: { stroke: '#8b5cf6', fill: '#8b5cf6' },
+    audio: { stroke: '#10b981', fill: '#10b981' },
+    archive: { stroke: '#f59e0b', fill: '#f59e0b', badge: 'ZIP' },
+    pdf: { stroke: '#ef4444', fill: '#ef4444', badge: 'PDF' },
+    doc: { stroke: '#3b82f6', fill: '#3b82f6', badge: 'DOC' },
+    sheet: { stroke: '#059669', fill: '#059669', badge: 'XLS' },
+    slide: { stroke: '#f97316', fill: '#f97316', badge: 'PPT' },
+    code: { stroke: '#06b6d4', fill: '#06b6d4' },
+    app: { stroke: '#6366f1', fill: '#6366f1', badge: 'APP' },
+    file: { stroke: 'currentColor', fill: 'currentColor' },
+  };
+  const { stroke, fill, badge } = palette[kind];
+
+  let detail = '';
+  if (kind === 'image') {
+    detail = `<circle cx="12.5" cy="14" r="1.7" fill="${stroke}"/><path d="M9.5 23.5l4.2-4.4 2.8 2.8 2.4-2.5 3.6 4.1H9.5Z" fill="${fill}" fill-opacity="0.72"/>`;
+  } else if (kind === 'video') {
+    detail = `<path d="M13.5 14.5l7 4-7 4v-8Z" fill="${fill}" stroke="${stroke}" stroke-width="1.3" stroke-linejoin="round"/>`;
+  } else if (kind === 'audio') {
+    detail = `<path d="M14.5 22V14l6-1.4V20.5" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12.8" cy="22" r="2" fill="${fill}"/><circle cx="18.8" cy="20.5" r="2" fill="${fill}"/>`;
+  } else if (kind === 'code') {
+    detail = `<path d="M13 15.5l-3 3 3 3M19 15.5l3 3-3 3M17 14l-2 9" stroke="${stroke}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+  } else if (badge) {
+    detail = `<rect x="8.8" y="15.2" width="14.4" height="7.6" rx="2" fill="${fill}"/><text x="16" y="20.8" text-anchor="middle" font-size="5.6" font-weight="800" font-family="ui-sans-serif, system-ui, sans-serif" fill="#ffffff">${badge}</text>`;
+  } else {
+    detail = `<path d="M11 16h10M11 20h10M11 24h6.5" stroke="${stroke}" stroke-width="1.7" stroke-linecap="round" opacity="0.78"/>`;
+  }
+
+  return `<svg viewBox="0 0 32 32" width="${size}" height="${size}" fill="none" aria-hidden="true">
+    <path d="M8 4.5h10.8L25 10.7V25.5A2 2 0 0 1 23 27.5H8a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2Z" fill="${fill}" fill-opacity="0.12" stroke="${stroke}" stroke-width="1.85" stroke-linejoin="round"/>
+    <path d="M18.5 4.5V11H25" stroke="${stroke}" stroke-width="1.75" stroke-linejoin="round"/>
+    ${detail}
+  </svg>`;
+}

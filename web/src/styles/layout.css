@@ -196,12 +196,13 @@
   transition: background-color 150ms ease-out, transform 150ms ease-out;
 }
 
-.transport-pill-btn {
+.transport-pill-btn,
+.auto-accept-pill-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
   height: 2.15rem;
-  padding: 0 0.75rem;
+  padding: 0 0.72rem;
   border-radius: var(--radius-pill);
   font-size: var(--text-sm);
   font-weight: 700;
@@ -209,23 +210,27 @@
   transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
 }
 
-.transport-pill-btn[data-mode='lan-stream'] {
+.transport-pill-btn[data-mode='lan-stream'],
+.auto-accept-pill-btn[data-enabled='true'] {
   background-color: var(--mint-tint);
   color: var(--mint);
   border: 1px solid var(--mint-border);
 }
 
-.transport-pill-btn[data-mode='webrtc'] {
+.transport-pill-btn[data-mode='webrtc'],
+.auto-accept-pill-btn[data-enabled='false'] {
   background-color: var(--bg-soft);
   color: var(--ink-muted);
   border: 1px solid var(--border-subtle);
 }
 
-.transport-pill-btn:hover {
+.transport-pill-btn:hover,
+.auto-accept-pill-btn:hover {
   filter: brightness(0.97);
 }
 
-.transport-pill-btn:active {
+.transport-pill-btn:active,
+.auto-accept-pill-btn:active {
   transform: scale(0.97);
 }
 
@@ -1211,6 +1216,62 @@
   gap: 0.65rem;
 }
 
+.transfer-media {
+  position: relative;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+}
+
+.transfer-type-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-solid);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+}
+
+.transfer-thumb-btn {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface-solid);
+  display: block;
+  transition: transform 140ms ease-out, border-color 140ms ease-out;
+}
+
+.transfer-thumb-btn:hover {
+  transform: scale(1.06);
+  border-color: var(--accent-vivid);
+}
+
+.transfer-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.transfer-thumb-count {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 1.3;
+  background-color: rgb(15 23 42 / 0.82);
+  color: #ffffff;
+}
+
 .transfer-file-info {
   flex: 1 1 0;
   min-width: 0;
@@ -1279,6 +1340,31 @@
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
+}
+
+.chat-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.15rem 0.25rem 0.35rem;
+  border-bottom: 1px dashed var(--border-subtle);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.chat-clear-btn {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-pill);
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.chat-clear-btn:hover {
+  background-color: var(--rose-tint);
+  color: var(--rose);
 }
 
 .chat-bubble-row {
@@ -1532,11 +1618,12 @@
 
   .topbar-actions .btn,
   .room-pill-btn,
-  .transport-pill-btn {
-    padding: 0 0.5rem;
+  .transport-pill-btn,
+  .auto-accept-pill-btn {
+    padding: 0 0.44rem;
     height: 2rem;
     min-height: 2rem;
-    font-size: 0.76rem;
+    font-size: 0.74rem;
   }
 
   .topbar-actions .btn-icon {

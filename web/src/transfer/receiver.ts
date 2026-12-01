@@ -13,6 +13,7 @@ import {
   finalizeBlockTreeHash,
   sha256Block,
 } from './sha256';
+import { isImageFile } from '../ui/icons';
 import type { PeerTransport } from './sender';
 
 type DiskSinkKind = 'fsa-file' | 'fsa-dir' | 'opfs-file' | 'opfs-zip' | 'blob' | 'relay-native';
@@ -96,6 +97,7 @@ interface IncomingTransferJob {
   sinkSummary?: string;
   downloadFile?: File;
   downloadFilename?: string;
+  previewUrl?: string;
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
@@ -207,7 +209,11 @@ export class TransferReceiver {
     return job ? this.snapshot(job) : undefined;
   }
 
-  async acceptOffer(transferId: string, overrideMode?: TransportMode): Promise<void> {
+  async acceptOffer(
+    transferId: string,
+    overrideMode?: TransportMode,
+    options?: { autoAccepted?: boolean },
+  ): Promise<void> {
     const job = this.jobs.get(transferId);
     if (!job || job.status !== 'waiting_accept') return;
 
@@ -224,7 +230,8 @@ export class TransferReceiver {
       showDirectoryPicker?: (opts: Record<string, unknown>) => Promise<FileSystemDirectoryHandleLike>;
     };
 
-    const hasFsaFile = typeof w.showSaveFilePicker === 'function';
+    const canUsePicker = !options?.autoAccepted;
+    const hasFsaFile = canUsePicker && typeof w.showSaveFilePicker === 'function';
     const useNativeRelay =
       job.transportMode === 'lan-stream' &&
       !job.isFolder &&
@@ -273,6 +280,7 @@ export class TransferReceiver {
         job.sinkKind = 'fsa-file';
         job.fsaSingleFileHandle = handle;
       } else if (
+        canUsePicker &&
         (job.isFolder || job.files.length > 1) &&
         typeof w.showDirectoryPicker === 'function'
       ) {
@@ -1297,6 +1305,27 @@ export class TransferReceiver {
       }
     }
 
+    if (
+      !job.isFolder &&
+      job.files.length >= 1 &&
+      !job.previewUrl &&
+      isImageFile(job.files[0].name, job.files[0].mime) &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      try {
+        if (job.sinkKind === 'opfs-file' && job.downloadFile) {
+          job.previewUrl = URL.createObjectURL(job.downloadFile);
+        } else if (job.sinkKind === 'blob' && job.completedBlobs?.[0]?.blob) {
+          job.previewUrl = URL.createObjectURL(job.completedBlobs[0].blob);
+        } else if (job.sinkKind === 'fsa-file' && job.fsaSingleFileHandle) {
+          const savedFile = await job.fsaSingleFileHandle.getFile();
+          job.previewUrl = URL.createObjectURL(savedFile);
+        }
+      } catch {
+        // Ignore thumbnail generation failures on restricted handles
+      }
+    }
+
     job.status = 'completed';
     job.speedBps = 0;
     job.etaSeconds = 0;
@@ -1362,6 +1391,7 @@ export class TransferReceiver {
       sinkSummary: job.sinkSummary,
       downloadFile: job.downloadFile,
       downloadFilename: job.downloadFilename,
+      previewUrl: job.previewUrl,
       cleanupHandle:
         job.sinkKind === 'opfs-file' || job.sinkKind === 'opfs-zip'
           ? () => this.cleanupJobFiles(job)
