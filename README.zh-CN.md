@@ -10,6 +10,23 @@ SendAny 是一个基于 **Rust (Axum + Rustls + WebSocket)** 构建的**单二�
 
 ---
 
+## 实机演示
+
+<p align="center">
+  <a href="https://github.com/deluxebear/sendany/releases/download/v0.1.0/sendany-promo.mp4">
+    <img src="./docs/demo-preview.gif" alt="SendAny 双端实机演示" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>
+    全程基于真实编译产物 <code>sendany</code> 实机录制（终端二维码启动、局域网发现、实时对话、传输协商、96 MB 多文件自动接收与中英文/扫码切换）。<br />
+    ▶ <a href="https://github.com/deluxebear/sendany/releases/download/v0.1.0/sendany-promo.mp4"><strong>观看 / 下载完整 1080p 有声宣传视频 (sendany-promo.mp4 · 50s · 9.0 MB)</strong></a>
+  </sub>
+</p>
+
+---
+
 ## 核心特性
 
 - **单文件零依赖部署**：前端构建产物（`web/dist`）通过 `rust-embed` 在编译期打包进单个二进制文件中，无需安装 Node.js 或配置反向代理。

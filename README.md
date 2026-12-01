@@ -10,6 +10,23 @@ SendAny is a **single-binary** LAN file and message transfer tool built with **R
 
 ---
 
+## Demo
+
+<p align="center">
+  <a href="https://github.com/deluxebear/sendany/releases/download/v0.1.0/sendany-promo.mp4">
+    <img src="./docs/demo-preview.gif" alt="SendAny Real Dual-Device Live Demo" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>
+    100% real live capture against the compiled <code>sendany</code> binary (LAN discovery, P2P chat, mode negotiation, 96 MB multi-file auto-accept transfer, EN/ZH switch &amp; QR room).<br />
+    ▶ <a href="https://github.com/deluxebear/sendany/releases/download/v0.1.0/sendany-promo.mp4"><strong>Watch / Download Full 1080p Promo Video with Audio (sendany-promo.mp4 · 50s · 9.0 MB)</strong></a>
+  </sub>
+</p>
+
+---
+
 ## Features
 
 - **Single Static Binary**: All web UI assets (`web/dist`) are embedded at compile time via `rust-embed`—no Node.js runtime, reverse proxy, or external database required.

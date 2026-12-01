@@ -1,6 +1,7 @@
 /target/
 /web/node_modules/
 /web/dist/
+/sendany-promo.mp4
 .DS_Store
 *.log
 .env*
