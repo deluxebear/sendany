@@ -228,17 +228,75 @@ async fn ws_handler(
     .into_response()
 }
 
-async fn onboarding_page(State(state): State<AppState>, headers: HeaderMap) -> Html<String> {
+fn extract_query_lang(raw_query: Option<&str>) -> Option<&str> {
+    let q = raw_query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "lang" && !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn prefers_english_onboarding(query_lang: Option<&str>, headers: &HeaderMap) -> bool {
+    if let Some(raw) = query_lang {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.starts_with("en") {
+            return true;
+        }
+        if lower.starts_with("zh") {
+            return false;
+        }
+    }
+    if let Some(accept) = headers
+        .get(header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+    {
+        let lower = accept.to_ascii_lowercase();
+        let first = lower.split(',').next().unwrap_or("");
+        if first.trim().starts_with("en") {
+            return true;
+        }
+    }
+    false
+}
+
+async fn onboarding_page(
+    State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Html<String> {
     let host_header = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("localhost");
 
     let host_only = extract_host_without_port(host_header);
-    let target_https = format!("https://{host_only}:{}", state.https_port);
+    let is_en = prefers_english_onboarding(extract_query_lang(uri.query()), &headers);
+    let target_https = if is_en {
+        format!("https://{host_only}:{}/?lang=en", state.https_port)
+    } else {
+        format!("https://{host_only}:{}", state.https_port)
+    };
 
     let ca_block = if state.ca_cert_pem.is_some() {
-        r#"
+        if is_en {
+            r#"
+        <a class="btn btn-soft" href="/ca.crt" download="sendany-ca.crt">Download Local Root CA (sendany-ca.crt)</a>
+        <details class="guide-box">
+          <summary>How to trust the Root CA on first visit (optional, recommended)</summary>
+          <ul>
+            <li><strong>iOS / iPadOS</strong>: Download in Safari, open Settings → Profile Downloaded, then enable full trust under Settings → General → About → Certificate Trust Settings.</li>
+            <li><strong>Android</strong>: Search "Install a certificate → CA certificate" in System Settings and pick the downloaded file.</li>
+            <li><strong>macOS</strong>: Double-click the certificate to import into System Keychain and set trust to "Always Trust".</li>
+            <li><strong>Windows</strong>: Double-click the certificate and install into "Trusted Root Certification Authorities".</li>
+          </ul>
+        </details>
+        "#
+        } else {
+            r#"
         <a class="btn btn-soft" href="/ca.crt" download="sendany-ca.crt">下载本地根证书 (sendany-ca.crt)</a>
         <details class="guide-box">
           <summary>手机与电脑首次信任根证书指引（可选但推荐）</summary>
@@ -250,17 +308,48 @@ async fn onboarding_page(State(state): State<AppState>, headers: HeaderMap) -> H
           </ul>
         </details>
         "#
+        }
     } else {
         ""
     };
 
+    let (
+        html_lang,
+        page_title,
+        heading,
+        desc,
+        cta_label,
+        lang_link_href,
+        lang_link_text,
+    ) = if is_en {
+        (
+            "en",
+            "SendAny · LAN HTTPS Onboarding",
+            "Welcome to SendAny LAN Direct Transfer",
+            "Streaming large files, WebRTC P2P transfers, and PWA installation require a secure HTTPS context.",
+            "Enter SendAny HTTPS",
+            "/?lang=zh",
+            "中文",
+        )
+    } else {
+        (
+            "zh-CN",
+            "SendAny · 局域网 HTTPS 接入引导",
+            "欢迎使用 SendAny 局域网直传",
+            "大文件流式落盘、WebRTC 点对点直传和安装桌面应用需要在 HTTPS 安全上下文下运行。",
+            "进入 SendAny HTTPS 主页面",
+            "/?lang=en",
+            "English",
+        )
+    };
+
     let html = format!(
         r#"<!doctype html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SendAny · 局域网 HTTPS 接入引导</title>
+  <title>{page_title}</title>
   <style>
     :root {{ color-scheme: light; }}
     * {{ box-sizing: border-box; }}
@@ -285,7 +374,24 @@ async fn onboarding_page(State(state): State<AppState>, headers: HeaderMap) -> H
       flex-direction: column;
       gap: 1rem;
     }}
+    .top-row {{
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }}
     h1 {{ margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }}
+    .lang-link {{
+      flex-shrink: 0;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid #D6E3FA;
+      background: #F4F8FF;
+      color: #14213D;
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-decoration: none;
+    }}
     p {{ margin: 0; color: #4A5D7A; font-size: 0.95rem; line-height: 1.55; }}
     .url-box {{
       padding: 0.75rem 0.95rem;
@@ -321,10 +427,13 @@ async fn onboarding_page(State(state): State<AppState>, headers: HeaderMap) -> H
 </head>
 <body>
   <main>
-    <h1>欢迎使用 SendAny 局域网直传</h1>
-    <p>大文件流式落盘、WebRTC 点对点直传和安装桌面应用需要在 HTTPS 安全上下文下运行。</p>
+    <div class="top-row">
+      <h1>{heading}</h1>
+      <a class="lang-link" href="{lang_link_href}">{lang_link_text}</a>
+    </div>
+    <p>{desc}</p>
     <div class="url-box">{target_https}</div>
-    <a class="btn btn-primary" href="{target_https}">进入 SendAny HTTPS 主页面</a>
+    <a class="btn btn-primary" href="{target_https}">{cta_label}</a>
     {ca_block}
   </main>
 </body>

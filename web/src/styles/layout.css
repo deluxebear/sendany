@@ -175,6 +175,12 @@
   padding: 0;
 }
 
+.lang-toggle-btn {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
 .topbar-actions .btn-soft {
   height: 2.15rem;
   min-height: 2.15rem;
@@ -1203,6 +1209,10 @@
   pointer-events: none;
 }
 
+:root[lang='en'] .drop-zone.is-drag-active::after {
+  content: 'Drop files here to send';
+}
+
 .transfer-list {
   display: flex;
   flex-direction: column;
@@ -1655,7 +1665,7 @@
 
   .topbar-actions {
     width: 100%;
-    gap: 0.28rem;
+    gap: 0.22rem;
     flex-wrap: nowrap;
     justify-content: space-between;
   }
@@ -1664,17 +1674,17 @@
   .room-pill-btn,
   .transport-pill-btn,
   .auto-accept-pill-btn {
-    padding: 0 0.44rem;
-    height: 2rem;
-    min-height: 2rem;
-    font-size: 0.74rem;
+    padding: 0 0.36rem;
+    height: 1.95rem;
+    min-height: 1.95rem;
+    font-size: 0.72rem;
   }
 
   .topbar-actions .btn-icon {
-    width: 2rem;
-    height: 2rem;
-    min-width: 2rem;
-    min-height: 2rem;
+    width: 1.85rem;
+    height: 1.85rem;
+    min-width: 1.85rem;
+    min-height: 1.85rem;
   }
 
   .self-rename-btn {

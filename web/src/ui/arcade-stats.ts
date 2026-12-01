@@ -1,3 +1,5 @@
+import { isEn, t } from './i18n';
+
 const STORAGE_ARCADE_STATS_KEY = 'sendany_arcade_stats';
 
 export type SpeedGrade = 'IDLE' | 'C' | 'B' | 'A' | 'S' | 'SSS';
@@ -40,21 +42,21 @@ const MB = 1024 * 1024;
 
 export function getSpeedGrade(speedBps: number): SpeedGradeInfo {
   if (!Number.isFinite(speedBps) || speedBps <= 0) {
-    return { grade: 'IDLE', label: '待命', colorKind: 'muted' };
+    return { grade: 'IDLE', label: t('待命', 'IDLE'), colorKind: 'muted' };
   }
   if (speedBps < 2 * MB) {
-    return { grade: 'C', label: '巡航', colorKind: 'sky' };
+    return { grade: 'C', label: t('巡航', 'CRUISE'), colorKind: 'sky' };
   }
   if (speedBps < 10 * MB) {
-    return { grade: 'B', label: '冲刺', colorKind: 'mint' };
+    return { grade: 'B', label: t('冲刺', 'BOOST'), colorKind: 'mint' };
   }
   if (speedBps < 30 * MB) {
-    return { grade: 'A', label: '涡轮', colorKind: 'amber' };
+    return { grade: 'A', label: t('涡轮', 'TURBO'), colorKind: 'amber' };
   }
   if (speedBps < 60 * MB) {
-    return { grade: 'S', label: '音速', colorKind: 'accent' };
+    return { grade: 'S', label: t('音速', 'SONIC'), colorKind: 'accent' };
   }
-  return { grade: 'SSS', label: '光速', colorKind: 'accent' };
+  return { grade: 'SSS', label: t('光速', 'LIGHT'), colorKind: 'accent' };
 }
 
 export function getXpToNextLevel(level: number): number {
@@ -62,6 +64,13 @@ export function getXpToNextLevel(level: number): number {
 }
 
 export function getRankTitle(level: number): string {
+  if (isEn()) {
+    if (level >= 15) return 'Light Legend';
+    if (level >= 10) return 'Warp Commander';
+    if (level >= 6) return 'Sonic Runner';
+    if (level >= 3) return 'Orbit Rider';
+    return 'Rookie Courier';
+  }
   if (level >= 15) return '光速传奇';
   if (level >= 10) return '跃迁指挥官';
   if (level >= 6) return '音速快递官';

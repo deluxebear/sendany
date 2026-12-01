@@ -1,9 +1,10 @@
 import type { PeerConnectionSnapshot } from '../net/rtc';
-import { DEVICE_TYPE_LABELS, type DeviceType, type PeerInfo } from '../net/signaling';
+import { getDeviceTypeLabel, type DeviceType, type PeerInfo } from '../net/signaling';
 import { collectFromDataTransfer, type CollectedSelection } from '../transfer/folder-reader';
 import { formatBytes, type TransferProgressSnapshot, type TransportMode } from '../transfer/protocol';
-import { getSpeedGrade, type ArcadeStatsSnapshot } from './arcade-stats';
+import { getRankTitle, getSpeedGrade, type ArcadeStatsSnapshot } from './arcade-stats';
 import { pickAvatarPalette, renderDeviceMascotSvg, renderRelayServerSvg } from './icons';
+import { formatTransferTitle, t } from './i18n';
 import { StageCanvasEngine, type PeerTransferVisualState, type RelayAnchor } from './stage-canvas';
 import type { ColorScheme } from './theme';
 
@@ -52,6 +53,7 @@ export class LobbyView {
   private settleTimers: number[] = [];
   private hoveredPeerId: string | null = null;
   private armedPreviewUrl: string | null = null;
+  private armedSelection: CollectedSelection | null = null;
   private dragDepth = 0;
 
   constructor(
@@ -59,6 +61,21 @@ export class LobbyView {
     private readonly callbacks: LobbyCallbacks,
   ) {
     this.mountShell();
+  }
+
+  rerenderLocale(): void {
+    this.arcadeStats = {
+      ...this.arcadeStats,
+      rankTitle: getRankTitle(this.arcadeStats.level),
+    };
+    this.renderRoomAndHeader();
+    this.renderFooterTip();
+    this.renderPeers();
+    this.updatePeerTransferRings();
+    this.updateSpatialLayout();
+    if (this.armedSelection) {
+      this.setArmedClipboard(this.armedSelection);
+    }
   }
 
   setAppearance(scheme: ColorScheme): void {
@@ -144,6 +161,7 @@ export class LobbyView {
   }
 
   setArmedClipboard(selection: CollectedSelection | null): void {
+    this.armedSelection = selection;
     if (this.armedPreviewUrl) {
       URL.revokeObjectURL(this.armedPreviewUrl);
       this.armedPreviewUrl = null;
@@ -159,10 +177,7 @@ export class LobbyView {
     this.stageEl.dataset.pasteArmed = 'true';
     const first = selection.files[0];
     const totalBytes = selection.files.reduce((sum, f) => sum + f.size, 0);
-    const title =
-      selection.files.length === 1
-        ? first.name
-        : `${first.name} 等 ${selection.files.length} 个文件`;
+    const title = formatTransferTitle(selection.isFolder, selection.rootName, selection.files);
 
     if (first.mime.startsWith('image/')) {
       this.armedPreviewUrl = URL.createObjectURL(first.file);
@@ -177,10 +192,10 @@ export class LobbyView {
       <div class="clipboard-armed-banner" role="status">
         ${thumb}
         <div class="armed-meta">
-          <div class="armed-title">已读取剪贴板：${escapeHtml(title)}</div>
-          <div class="panel-subtitle tabular">${formatBytes(totalBytes)} · 点击任意对方终端立即发送</div>
+          <div class="armed-title">${t('已读取剪贴板：', 'Clipboard ready: ')}${escapeHtml(title)}</div>
+          <div class="panel-subtitle tabular">${formatBytes(totalBytes)} · ${t('点击任意对方终端立即发送', 'Click any peer node to send immediately')}</div>
         </div>
-        <button type="button" class="btn btn-ghost" id="btn-cancel-armed-paste">取消</button>
+        <button type="button" class="btn btn-ghost" id="btn-cancel-armed-paste">${t('取消', 'Cancel')}</button>
       </div>
     `;
 
@@ -324,8 +339,11 @@ export class LobbyView {
         ? `<span class="arcade-combo-pill tabular" id="arcade-combo-pill">🔥 ×${stats.combo}</span>`
         : '';
     const modePill = isLan
-      ? `<span class="arcade-grade-pill tabular" id="arcade-speed-grade" data-grade="IDLE">⚡ 中转待命</span>`
-      : `<span class="arcade-grade-pill tabular" id="arcade-speed-grade" data-grade="IDLE">🔗 P2P 待命</span>`;
+      ? `<span class="arcade-grade-pill tabular" id="arcade-speed-grade" data-grade="IDLE">⚡ ${t('中转待命', 'Relay Ready')}</span>`
+      : `<span class="arcade-grade-pill tabular" id="arcade-speed-grade" data-grade="IDLE">🔗 ${t('P2P 待命', 'P2P Ready')}</span>`;
+
+    const scopeLabel = isPrivate ? t('密室', 'Room') : t('大厅', 'Lobby');
+    const unitLabel = t('基地', this.peers.length === 1 ? 'peer' : 'peers');
 
     this.hudHeaderEl.innerHTML = `
       <div class="arcade-hud-left">
@@ -333,9 +351,9 @@ export class LobbyView {
         <div class="arcade-rank-col">
           <div class="arcade-rank-top">
             <strong>${escapeHtml(stats.rankTitle)}</strong>
-            <span class="arcade-peer-count tabular">· ${isPrivate ? '密室' : '大厅'} ${this.peers.length} 基地</span>
+            <span class="arcade-peer-count tabular">· ${scopeLabel} ${this.peers.length} ${unitLabel}</span>
           </div>
-          <div class="arcade-xp-row" title="经验值 ${stats.xp} / ${stats.xpToNext}">
+          <div class="arcade-xp-row" title="${t('经验值', 'XP')} ${stats.xp} / ${stats.xpToNext}">
             <div class="arcade-xp-track"><div class="arcade-xp-fill" style="width:${xpPct}%"></div></div>
             <span class="arcade-xp-num tabular">${stats.xp}/${stats.xpToNext}</span>
           </div>
@@ -343,7 +361,7 @@ export class LobbyView {
       </div>
       <div class="arcade-hud-right">
         ${comboBadge}
-        <span class="arcade-score-pill tabular" title="累计积分">★ ${stats.score.toLocaleString()}</span>
+        <span class="arcade-score-pill tabular" title="${t('累计积分', 'Total Score')}">★ ${stats.score.toLocaleString()}</span>
         ${modePill}
       </div>
     `;
@@ -351,12 +369,12 @@ export class LobbyView {
     this.roomBannerSlot.innerHTML = isPrivate
       ? `<div class="room-banner">
           <div>
-            <div class="panel-subtitle">当前私密房间码</div>
+            <div class="panel-subtitle">${t('当前私密房间码', 'Private Room Code')}</div>
             <div class="room-code-display tabular">${escapeHtml(this.currentRoom)}</div>
           </div>
           <div style="display:flex;gap:0.45rem;">
-            <button type="button" class="btn btn-soft" data-action="show-qr">二维码</button>
-            <button type="button" class="btn btn-ghost" data-action="leave-room">返回大厅</button>
+            <button type="button" class="btn btn-soft" data-action="show-qr">${t('二维码', 'QR Code')}</button>
+            <button type="button" class="btn btn-ghost" data-action="leave-room">${t('返回大厅', 'Leave Room')}</button>
           </div>
         </div>`
       : '';
@@ -372,10 +390,10 @@ export class LobbyView {
   private renderFooterTip(): void {
     const showRelay = this.shouldShowRelayHub();
     const rightTip = showRelay
-      ? '🚀 经中转服务器内存零落盘 · 极速赢 S/SSS 评分'
-      : '🛰️ 纯 WebRTC P2P 直连 · 无伤通关拿连击';
+      ? t('🚀 经中转服务器内存零落盘 · 极速赢 S/SSS 评分', '🚀 Zero-disk LAN Relay · Hit S/SSS speeds')
+      : t('🛰️ 纯 WebRTC P2P 直连 · 无伤通关拿连击', '🛰️ Pure WebRTC P2P · End-to-end encrypted');
     this.footerTipEl.innerHTML = `
-      <span>拖入补给或悬停基地 Ctrl+V 发射文件</span>
+      <span>${t('拖入补给或悬停基地 Ctrl+V 发射文件', 'Drop files or hover a peer & press Ctrl+V')}</span>
       <span>${rightTip}</span>
     `;
   }
@@ -400,9 +418,9 @@ export class LobbyView {
           <div class="empty-radar-icon">
             ${renderDeviceMascotSvg('laptop', 'idle-radar', 44)}
           </div>
-          <h2 class="empty-radar-title">${isPrivate ? '正在等待好友加入房间' : '正在扫描同一局域网下的在线终端'}</h2>
-          <p class="panel-subtitle">让另一台电脑或手机打开本页，即可发送大文件、文件夹与消息。</p>
-          <button type="button" class="btn btn-soft" data-action="show-qr-empty">扫码快速打开</button>
+          <h2 class="empty-radar-title">${isPrivate ? t('正在等待好友加入房间', 'Waiting for peers to join room') : t('正在扫描同一局域网下的在线终端', 'Scanning for online devices on your LAN')}</h2>
+          <p class="panel-subtitle">${t('让另一台电脑或手机打开本页，即可发送大文件、文件夹与消息。', 'Open this page on another device to share large files, folders, and messages.')}</p>
+          <button type="button" class="btn btn-soft" data-action="show-qr-empty">${t('扫码快速打开', 'Open via QR Code')}</button>
         </div>
       `;
       this.emptySlotEl.querySelector('[data-action="show-qr-empty"]')?.addEventListener('click', () => {
@@ -416,7 +434,7 @@ export class LobbyView {
     const cardsHtml = this.peers
       .map((peer) => {
         const palette = pickAvatarPalette(peer.id);
-        const typeLabel = DEVICE_TYPE_LABELS[peer.deviceType] || '设备';
+        const typeLabel = getDeviceTypeLabel(peer.deviceType);
         const rtc = this.rtcSnapshots.get(peer.id);
         const state = rtc?.state ?? 'idle';
         const statusLabel = this.formatPeerStatusLabel(state);
@@ -454,11 +472,11 @@ export class LobbyView {
 
     const relayHtml = `
       <div class="relay-hub-slot" id="relay-hub-slot" data-visible="${showRelay ? 'true' : 'false'}">
-        <button type="button" class="relay-hub-node" data-active="false" title="中转服务器 · 内存零落盘流式转发（点击查看说明）">
+        <button type="button" class="relay-hub-node" data-active="false" title="${t('中转服务器 · 内存零落盘流式转发（点击查看说明）', 'LAN Relay Server · Zero-disk memory stream (click for info)')}">
           <span class="relay-hub-icon">${renderRelayServerSvg(24)}</span>
           <span class="relay-hub-text">
-            <span class="relay-hub-title">中转服务器</span>
-            <span class="relay-hub-sub tabular" id="relay-hub-sub">内存零落盘 · 就绪</span>
+            <span class="relay-hub-title">${t('中转服务器', 'LAN Relay')}</span>
+            <span class="relay-hub-sub tabular" id="relay-hub-sub">${t('内存零落盘 · 就绪', 'Zero-Disk · Ready')}</span>
           </span>
           <span class="relay-hub-leds" aria-hidden="true"><i></i><i></i></span>
         </button>
@@ -534,7 +552,7 @@ export class LobbyView {
     if (!slot) return;
 
     slot.innerHTML = `
-      <button type="button" class="self-beacon" title="本机发射信标 · 点击改名">
+      <button type="button" class="self-beacon" title="${t('本机发射信标 · 点击改名', 'This device · Click to rename')}">
         <span class="self-beacon-pulse" aria-hidden="true"></span>
         <span class="self-beacon-core">
           <span class="self-online-dot" data-status="${escapeHtml(this.selfStatus)}" aria-hidden="true"></span>
@@ -550,14 +568,14 @@ export class LobbyView {
 
   private formatPeerStatusLabel(state: string): string {
     return state === 'connected'
-      ? '通道就绪'
+      ? t('通道就绪', 'Ready')
       : state === 'connecting'
-        ? '握手中'
+        ? t('握手中', 'Connecting')
         : state === 'reconnecting'
-          ? '重连中'
+          ? t('重连中', 'Reconnecting')
           : state === 'failed'
-            ? '连接受阻'
-            : '点击开启对话';
+            ? t('连接受阻', 'Blocked')
+            : t('点击开启对话', 'Click to chat');
   }
 
   private updatePeerCardStatus(peerId: string): void {
@@ -657,8 +675,8 @@ export class LobbyView {
     if (relaySub) {
       const g = getSpeedGrade(relaySpeedBps);
       relaySub.textContent = relayActive
-        ? `⚡ ${formatBytes(relaySpeedBps)}/s · ${g.grade}级加速`
-        : '⚡ 跃迁加速门 · 零落盘';
+        ? t(`⚡ ${formatBytes(relaySpeedBps)}/s · ${g.grade}级加速`, `⚡ ${formatBytes(relaySpeedBps)}/s · ${g.grade} Boost`)
+        : t('⚡ 跃迁加速门 · 零落盘', '⚡ Warp Relay · Zero-Disk');
     }
 
     const gradeEl = this.hudHeaderEl.querySelector<HTMLElement>('#arcade-speed-grade');
@@ -668,11 +686,12 @@ export class LobbyView {
         gradeEl.dataset.grade = g.grade;
         gradeEl.textContent =
           g.grade === 'IDLE'
-            ? '⚡ 充能中'
+            ? t('⚡ 充能中', '⚡ Charging')
             : `${g.grade} · ${g.label} ${formatBytes(totalActiveSpeedBps)}/s`;
       } else {
         gradeEl.dataset.grade = 'IDLE';
-        gradeEl.textContent = this.transportMode === 'lan-stream' ? '⚡ 中转待命' : '🔗 P2P 待命';
+        gradeEl.textContent =
+          this.transportMode === 'lan-stream' ? t('⚡ 中转待命', '⚡ Relay Ready') : t('🔗 P2P 待命', '🔗 P2P Ready');
       }
     }
 

@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ArcadeStatsManager, getSpeedGrade } from '../../ui/arcade-stats';
+import { ArcadeStatsManager, getRankTitle, getSpeedGrade } from '../../ui/arcade-stats';
+import { getDeviceTypeLabel } from '../../net/signaling';
+import { formatTransferTitle, getLocale, setLocale } from '../../ui/i18n';
 import {
   clearChatHistory,
   clearTransferHistory,
@@ -24,6 +26,7 @@ import {
   SlidingSpeedMeter,
   decodeFileChunkFrame,
   encodeFileChunkFrame,
+  formatDuration,
   makeTransferTag,
   splitControlPayload,
   type ControlMessage,
@@ -387,5 +390,30 @@ describe('File type classification & local chat persistence', () => {
     clearTransferHistory(key);
     expect(loadTransferHistory(key)).toEqual([]);
     vi.unstubAllGlobals();
+  });
+
+  it('switches UI locale cleanly between zh and en for labels and durations', () => {
+    const prev = getLocale();
+    try {
+      setLocale('en');
+      expect(getLocale()).toBe('en');
+      expect(getRankTitle(1)).toBe('Rookie Courier');
+      expect(getRankTitle(15)).toBe('Light Legend');
+      expect(getSpeedGrade(0).label).toBe('IDLE');
+      expect(getSpeedGrade(64 * 1024 * 1024).label).toBe('LIGHT');
+      expect(getDeviceTypeLabel('laptop')).toBe('Laptop');
+      expect(formatDuration(45)).toBe('45s');
+      expect(formatTransferTitle(false, undefined, [{ name: 'a.png' }, { name: 'b.pdf' }])).toBe('a.png + 1 more');
+      expect(formatTransferTitle(true, 'docs', [{ name: 'x' }, { name: 'y' }])).toBe('docs (2 files)');
+
+      setLocale('zh');
+      expect(getLocale()).toBe('zh');
+      expect(getRankTitle(1)).toBe('见习信使');
+      expect(getSpeedGrade(0).label).toBe('待命');
+      expect(getDeviceTypeLabel('laptop')).toBe('笔记本');
+      expect(formatDuration(45)).toBe('45 秒');
+    } finally {
+      setLocale(prev);
+    }
   });
 });

@@ -533,4 +533,61 @@ mod tests {
         let streamed = axum::body::to_bytes(bad_get_res.into_body(), usize::MAX).await;
         assert!(streamed.is_err(), "Truncated upload must abort the GET body stream");
     }
+
+    #[tokio::test]
+    async fn onboarding_page_supports_zh_and_en() {
+        let state = AppState {
+            signaling: signaling::SignalingState::new(),
+            relay: relay::RelayState::new(),
+            auth: auth::AuthState::new(None, false),
+            ice_servers: vec![],
+            https_url: "https://127.0.0.1:8443".into(),
+            http_url: Some("http://127.0.0.1:8080".into()),
+            tls_enabled: true,
+            ca_cert_pem: None,
+            https_port: 8443,
+        };
+        let app = http_server::build_onboarding_router(state);
+
+        let zh_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(zh_resp.status(), StatusCode::OK);
+        let zh_body = axum::body::to_bytes(zh_resp.into_body(), usize::MAX).await.unwrap();
+        let zh_html = String::from_utf8(zh_body.to_vec()).unwrap();
+        assert!(zh_html.contains(r#"lang="zh-CN""#));
+        assert!(zh_html.contains("欢迎使用 SendAny 局域网直传"));
+
+        let en_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/?lang=en").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(en_resp.status(), StatusCode::OK);
+        let en_body = axum::body::to_bytes(en_resp.into_body(), usize::MAX).await.unwrap();
+        let en_html = String::from_utf8(en_body.to_vec()).unwrap();
+        assert!(en_html.contains(r#"lang="en""#));
+        assert!(en_html.contains("Enter SendAny HTTPS"));
+
+        let accept_en_resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let accept_en_html = String::from_utf8(
+            axum::body::to_bytes(accept_en_resp.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(accept_en_html.contains(r#"lang="en""#));
+    }
 }

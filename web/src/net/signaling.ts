@@ -1,3 +1,5 @@
+import { isEn } from '../ui/i18n';
+
 export type DeviceType = 'phone' | 'tablet' | 'laptop' | 'desktop';
 
 export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
@@ -6,6 +8,17 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   laptop: '笔记本',
   desktop: '台式机',
 };
+
+const DEVICE_TYPE_LABELS_EN: Record<DeviceType, string> = {
+  phone: 'Phone',
+  tablet: 'Tablet',
+  laptop: 'Laptop',
+  desktop: 'Desktop',
+};
+
+export function getDeviceTypeLabel(type: DeviceType): string {
+  return isEn() ? DEVICE_TYPE_LABELS_EN[type] || 'Device' : DEVICE_TYPE_LABELS[type] || '设备';
+}
 
 export interface PeerInfo {
   id: string;
@@ -61,6 +74,20 @@ export function detectDeviceType(): DeviceType {
 }
 
 export function generateDefaultDeviceName(deviceType: DeviceType): string {
+  if (isEn()) {
+    const adjectives = ['Swift', 'Solar', 'Sky', 'Nova', 'Orbit', 'Amber', 'Breeze', 'Cloud'];
+    const nouns: Record<DeviceType, string[]> = {
+      phone: ['Phone', 'Pocket', 'Mobile'],
+      tablet: ['Tablet', 'Pad'],
+      laptop: ['Laptop', 'Book'],
+      desktop: ['Desktop', 'Station'],
+    };
+    const adj = adjectives[Math.floor(Math.random() * adjectives.length)];
+    const list = nouns[deviceType];
+    const noun = list[Math.floor(Math.random() * list.length)];
+    const num = Math.floor(10 + Math.random() * 90);
+    return `${adj}${noun}-${num}`;
+  }
   const adjectives = ['轻快', '暖阳', '晴空', '灵动', '星语', '小橘', '海风', '云朵'];
   const nouns: Record<DeviceType, string[]> = {
     phone: ['手机', '口袋机', '随身端'],

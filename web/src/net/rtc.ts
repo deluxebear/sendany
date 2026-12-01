@@ -1,5 +1,6 @@
 import { ControlChunkAssembler, splitControlPayload, type ControlMessage } from '../transfer/protocol';
 import type { PeerTransport } from '../transfer/sender';
+import { t } from '../ui/i18n';
 import type { SignalEnvelope, SignalingClient } from './signaling';
 
 export type PeerRtcState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed';
@@ -192,7 +193,7 @@ export class RtcManager {
         sendControl: (msg: ControlMessage) => {
           const ch = entry.controlChannel;
           if (!ch || ch.readyState !== 'open') {
-            throw new Error('P2P 控制通道尚未就绪');
+            throw new Error(t('P2P 控制通道尚未就绪', 'P2P control channel is not ready'));
           }
           const frames = splitControlPayload(JSON.stringify(msg));
           for (const frame of frames) {
@@ -403,12 +404,21 @@ export class RtcManager {
 
   private buildDiagnostic(entry: ManagedPeer): string {
     if (entry.candidateTypes.size === 0 && this.iceServers.length === 0) {
-      return '未收集到局域网直连候选地址。请检查浏览器是否拦截了本地 mDNS/WebRTC，或尝试在同一局域网重试。';
+      return t(
+        '未收集到局域网直连候选地址。请检查浏览器是否拦截了本地 mDNS/WebRTC，或尝试在同一局域网重试。',
+        'No local ICE candidates gathered. Check if mDNS/WebRTC is blocked by the browser and ensure both devices share the same LAN.',
+      );
     }
     if (this.iceServers.length === 0) {
-      return 'P2P 直连超时（纯局域网模式不经服务器中转）。可能原因：路由器开启了 AP 隔离、设备处于不同子网，或系统防火墙拦截了 UDP 端口。';
+      return t(
+        'P2P 直连超时（纯局域网模式不经服务器中转）。可能原因：路由器开启了 AP 隔离、设备处于不同子网，或系统防火墙拦截了 UDP 端口。',
+        'P2P direct connection timed out (no server relay). Check AP isolation, different subnets, or UDP firewall rules.',
+      );
     }
-    return 'P2P 直连失败，请检查双方防火墙或子网互通情况。';
+    return t(
+      'P2P 直连失败，请检查双方防火墙或子网互通情况。',
+      'P2P direct connection failed. Please check firewall or local network connectivity.',
+    );
   }
 
   private emitState(entry: ManagedPeer): void {

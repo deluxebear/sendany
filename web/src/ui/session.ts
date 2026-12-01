@@ -1,5 +1,5 @@
 import type { PeerConnectionSnapshot } from '../net/rtc';
-import { DEVICE_TYPE_LABELS, type PeerInfo } from '../net/signaling';
+import { getDeviceTypeLabel, type PeerInfo } from '../net/signaling';
 import {
   collectFromClipboardData,
   collectFromDataTransfer,
@@ -26,6 +26,7 @@ import {
   renderVerifiedCheckSvg,
   renderWingedParcelSvg,
 } from './icons';
+import { getTimeLocale, isEn, t } from './i18n';
 import { escapeHtml } from './lobby';
 import type { ColorScheme } from './theme';
 import { ThroughputWaveform } from './waveform';
@@ -102,6 +103,29 @@ export class SessionView {
     this.updateTelemetryBar();
   }
 
+  rerenderForLocale(): void {
+    this.lastTransferStructureSig = '';
+    this.lastChatRenderSig = '';
+    if (!this.activePeer) {
+      this.renderPlaceholder();
+      return;
+    }
+    const existingInput = this.container.querySelector<HTMLTextAreaElement>('#chat-input')?.value ?? '';
+    const savedAttachments = [...this.pendingAttachments];
+    this.pendingAttachments = [];
+    this.renderFullSession();
+    this.pendingAttachments = savedAttachments;
+    this.renderPendingAttachments();
+    if (existingInput) {
+      const nextInput = this.container.querySelector<HTMLTextAreaElement>('#chat-input');
+      if (nextInput) {
+        nextInput.value = existingInput;
+        nextInput.style.height = 'auto';
+        nextInput.style.height = `${Math.min(nextInput.scrollHeight, 120)}px`;
+      }
+    }
+  }
+
   setSessionData(
     peer: PeerInfo | null,
     rtc: PeerConnectionSnapshot | null,
@@ -145,9 +169,12 @@ export class SessionView {
         <div style="width:4.5rem;height:4.5rem;border-radius:1.4rem;background:var(--bg-soft);display:grid;place-items:center;">
           ${renderWingedParcelSvg(44)}
         </div>
-        <h2 class="panel-title">选择一台在线设备开始直传</h2>
+        <h2 class="panel-title">${t('选择一台在线设备开始直传', 'Select an online peer to transfer')}</h2>
         <p class="panel-subtitle" style="max-width:42ch;">
-          点击左侧任意设备即可建立 WebRTC 点对点直连，支持发送数 GB 大文件、完整文件夹以及即时文本消息。
+          ${t(
+            '点击左侧任意设备即可建立 WebRTC 点对点直连，支持发送数 GB 大文件、完整文件夹以及即时文本消息。',
+            'Click any device on the left to connect and send multi-GB files, whole folders, or instant messages.',
+          )}
         </p>
       </div>
     `;
@@ -161,8 +188,8 @@ export class SessionView {
       <div class="session-active">
         <header class="session-header">
           <div class="session-peer-meta">
-            <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="收起会话面板并返回空间画布" title="收起会话">←</button>
-            <span class="session-peer-avatar" style="background-color:${palette.bg};" title="${escapeHtml(DEVICE_TYPE_LABELS[peer.deviceType] || '设备')}">
+            <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="${t('收起会话面板并返回空间画布', 'Close session and return to arena')}" title="${t('收起会话', 'Close session')}">←</button>
+            <span class="session-peer-avatar" style="background-color:${palette.bg};" title="${escapeHtml(getDeviceTypeLabel(peer.deviceType))}">
               ${renderDeviceMascotSvg(peer.deviceType, peer.id)}
             </span>
             <div class="session-peer-titles">
@@ -173,16 +200,16 @@ export class SessionView {
           <div class="session-actions">
             <input type="file" id="pick-files-input" multiple class="visually-hidden" tabindex="-1" />
             <input type="file" id="pick-folder-input" webkitdirectory directory multiple class="visually-hidden" tabindex="-1" />
-            <button type="button" class="btn btn-primary" id="btn-pick-files">发文件</button>
-            <button type="button" class="btn btn-soft" id="btn-pick-folder">发文件夹</button>
+            <button type="button" class="btn btn-primary" id="btn-pick-files">${t('发文件', 'Files')}</button>
+            <button type="button" class="btn btn-soft" id="btn-pick-folder">${t('发文件夹', 'Folder')}</button>
           </div>
         </header>
 
         <div class="session-telemetry-bar" id="session-telemetry-bar" hidden>
           <div class="telemetry-stats">
             <span class="telemetry-live tabular" id="waveform-speed">0 B/s</span>
-            <span class="telemetry-peak tabular" id="waveform-peak">峰值 0 B/s</span>
-            <span class="telemetry-channels" id="telemetry-channels" title="4 路并发 WebRTC DataChannel">
+            <span class="telemetry-peak tabular" id="waveform-peak">${t('峰值', 'Peak')} 0 B/s</span>
+            <span class="telemetry-channels" id="telemetry-channels" title="${t('4 路并发 WebRTC DataChannel', '4 parallel WebRTC DataChannels')}">
               <i></i><i></i><i></i><i></i>
             </span>
           </div>
@@ -199,14 +226,14 @@ export class SessionView {
         <div class="composer-shell">
           <div class="composer-attachments" id="composer-attachments" hidden></div>
           <form class="chat-composer" id="chat-form">
-            <label for="chat-input" class="visually-hidden">输入要发送的文本消息</label>
+            <label for="chat-input" class="visually-hidden">${t('输入要发送的文本消息', 'Type a message to send')}</label>
             <textarea
               id="chat-input"
               class="chat-textarea"
               rows="1"
-              placeholder="输入消息，或粘贴图片/文件（Enter 发送）"
+              placeholder="${t('输入消息，或粘贴图片/文件（Enter 发送）', 'Type a message, or paste images/files (Enter)')}"
             ></textarea>
-            <button type="submit" class="btn btn-primary" id="chat-send-btn">发送</button>
+            <button type="submit" class="btn btn-primary" id="chat-send-btn">${t('发送', 'Send')}</button>
           </form>
         </div>
       </div>
@@ -383,7 +410,7 @@ export class SessionView {
               <span class="att-name">${escapeHtml(att.item.name)}</span>
               <span class="att-size tabular">${formatBytes(att.item.size)}</span>
             </div>
-            <button type="button" class="att-remove-btn" data-remove-att="${idx}" aria-label="移除 ${escapeHtml(att.item.name)}">×</button>
+            <button type="button" class="att-remove-btn" data-remove-att="${idx}" aria-label="${t('移除', 'Remove')} ${escapeHtml(att.item.name)}">×</button>
           </div>
         `;
       })
@@ -423,14 +450,18 @@ export class SessionView {
 
     const latestMode = (active[active.length - 1] ?? this.transfers[this.transfers.length - 1])?.transportMode ?? 'webrtc';
     const isLan = latestMode === 'lan-stream';
-    speedEl.textContent = active.length > 0 ? `${formatBytes(totalSpeed)}/s` : '直传校验完成';
-    peakEl.textContent = `峰值 ${formatBytes(this.waveform.getPeakBps())}/s`;
+    speedEl.textContent = active.length > 0 ? `${formatBytes(totalSpeed)}/s` : t('直传校验完成', 'Transfer Verified');
+    peakEl.textContent = `${t('峰值', 'Peak')} ${formatBytes(this.waveform.getPeakBps())}/s`;
     channelsEl.dataset.active = active.length > 0 ? 'true' : 'false';
-    if (channelsEl.dataset.mode !== latestMode) {
+    const modeKey = `${latestMode}:${isEn() ? 'en' : 'zh'}`;
+    if (channelsEl.dataset.modeKey !== modeKey) {
       channelsEl.dataset.mode = latestMode;
-      channelsEl.title = isLan ? '局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道）' : '4 路并发 WebRTC DataChannel';
+      channelsEl.dataset.modeKey = modeKey;
+      channelsEl.title = isLan
+        ? t('局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道）', 'LAN Relay (Zero-disk HTTPS memory stream)')
+        : t('4 路并发 WebRTC DataChannel', '4 parallel WebRTC DataChannels');
       channelsEl.innerHTML = isLan
-        ? '<span class="telemetry-lan-tag">⚡ LAN 中转</span>'
+        ? `<span class="telemetry-lan-tag">⚡ ${t('LAN 中转', 'LAN Relay')}</span>`
         : '<i></i><i></i><i></i><i></i>';
     }
     this.waveform.draw(canvas);
@@ -446,22 +477,22 @@ export class SessionView {
       nameEl.textContent = this.activePeer.name;
     }
 
-    const typeLabel = DEVICE_TYPE_LABELS[this.activePeer.deviceType] || '设备';
+    const typeLabel = getDeviceTypeLabel(this.activePeer.deviceType);
     const state = this.rtcSnapshot?.state ?? 'idle';
     const label =
       state === 'connected'
-        ? '已建立 P2P 直连'
+        ? t('已建立 P2P 直连', 'P2P Direct Ready')
         : state === 'connecting'
-          ? '正在建立局域网直连...'
+          ? t('正在建立局域网直连...', 'Connecting over LAN...')
           : state === 'reconnecting'
-            ? '网络波动，正在尝试直连重连...'
+            ? t('网络波动，正在尝试直连重连...', 'Network blip, reconnecting...')
             : state === 'failed'
-              ? '直连失败'
-              : '准备连接';
+              ? t('直连失败', 'Direct link failed')
+              : t('准备连接', 'Ready to connect');
 
     statusEl.title =
       state === 'connected'
-        ? `${typeLabel} · DTLS 端到端加密信令通道已就绪`
+        ? t(`${typeLabel} · DTLS 端到端加密信令通道已就绪`, `${typeLabel} · DTLS encrypted signaling ready`)
         : `${typeLabel} · ${label}`;
     statusEl.innerHTML = `<span class="status-dot" data-state="${state}" aria-hidden="true"></span><span class="peer-status-text">${escapeHtml(label)}</span>`;
 
@@ -470,7 +501,7 @@ export class SessionView {
         diagEl.hidden = false;
         diagEl.innerHTML = `
           <span>${escapeHtml(this.rtcSnapshot.diagnostic)}</span>
-          <button type="button" class="btn btn-soft" id="btn-retry-rtc">重试直连</button>
+          <button type="button" class="btn btn-soft" id="btn-retry-rtc">${t('重试直连', 'Retry')}</button>
         `;
         diagEl.querySelector('#btn-retry-rtc')?.addEventListener('click', () => {
           if (this.activePeer) this.callbacks.onRetryConnect(this.activePeer.id);
@@ -524,80 +555,84 @@ export class SessionView {
     this.lastTransferStructureSig = structureSig;
 
     listEl.innerHTML = this.transfers
-      .map((t) => {
+      .map((item) => {
         const pct =
-          t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
-        const dirText = t.direction === 'send' ? '发送' : '接收';
-        const metaLine = this.formatTransferMetaLine(t, pct);
+          item.totalBytes > 0 ? Math.min(100, Math.round((item.bytesTransferred / item.totalBytes) * 100)) : 100;
+        const dirText = t(
+          item.direction === 'send' ? '发送' : '接收',
+          item.direction === 'send' ? 'Send' : 'Receive',
+        );
+        const dirSep = isEn() ? ': ' : '：';
+        const metaLine = this.formatTransferMetaLine(item, pct);
         const showProgressBar =
-          t.status === 'waiting_accept' ||
-          t.status === 'transferring' ||
-          t.status === 'paused' ||
-          t.status === 'verifying';
+          item.status === 'waiting_accept' ||
+          item.status === 'transferring' ||
+          item.status === 'paused' ||
+          item.status === 'verifying';
 
         let buttons = '';
-        if (t.status === 'waiting_accept' && t.direction === 'receive') {
+        if (item.status === 'waiting_accept' && item.direction === 'receive') {
           buttons = `
-            <button type="button" class="btn btn-primary" data-tact="accept" data-tid="${escapeHtml(t.transferId)}">同意并保存</button>
-            ${t.transportMode === 'lan-stream' ? `<button type="button" class="btn btn-soft" data-tact="accept-webrtc" data-tid="${escapeHtml(t.transferId)}">改用纯 P2P</button>` : ''}
-            <button type="button" class="btn btn-danger-soft" data-tact="reject" data-tid="${escapeHtml(t.transferId)}">拒绝</button>
+            <button type="button" class="btn btn-primary" data-tact="accept" data-tid="${escapeHtml(item.transferId)}">${t('同意并保存', 'Accept & Save')}</button>
+            ${item.transportMode === 'lan-stream' ? `<button type="button" class="btn btn-soft" data-tact="accept-webrtc" data-tid="${escapeHtml(item.transferId)}">${t('改用纯 P2P', 'Use P2P')}</button>` : ''}
+            <button type="button" class="btn btn-danger-soft" data-tact="reject" data-tid="${escapeHtml(item.transferId)}">${t('拒绝', 'Decline')}</button>
           `;
-        } else if (t.status === 'transferring') {
+        } else if (item.status === 'transferring') {
           const pauseBtn =
-            t.canPause !== false
-              ? `<button type="button" class="btn btn-soft" data-tact="pause" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">暂停</button>`
+            item.canPause !== false
+              ? `<button type="button" class="btn btn-soft" data-tact="pause" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('暂停', 'Pause')}</button>`
               : '';
           buttons = `
             ${pauseBtn}
-            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">取消</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('取消', 'Cancel')}</button>
           `;
-        } else if (t.status === 'paused') {
+        } else if (item.status === 'paused') {
           buttons = `
-            <button type="button" class="btn btn-primary" data-tact="resume" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">继续</button>
-            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">取消</button>
+            <button type="button" class="btn btn-primary" data-tact="resume" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('继续', 'Resume')}</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('取消', 'Cancel')}</button>
           `;
-        } else if (t.status === 'waiting_accept' && t.direction === 'send') {
+        } else if (item.status === 'waiting_accept' && item.direction === 'send') {
           buttons = `
-            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">撤回</button>
+            <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(item.transferId)}" data-dir="${item.direction}">${t('撤回', 'Withdraw')}</button>
           `;
-        } else if (t.status === 'completed' && t.direction === 'receive' && t.downloadFile) {
+        } else if (item.status === 'completed' && item.direction === 'receive' && item.downloadFile) {
           buttons = `
-            <button type="button" class="btn btn-ghost btn-icon transfer-redownload-btn" data-tact="save-again" data-tid="${escapeHtml(t.transferId)}" title="重新导出保存到本地" aria-label="重新导出保存">↓</button>
+            <button type="button" class="btn btn-ghost btn-icon transfer-redownload-btn" data-tact="save-again" data-tid="${escapeHtml(item.transferId)}" title="${t('重新导出保存到本地', 'Save a copy again')}" aria-label="${t('重新导出保存', 'Save copy')}">↓</button>
           `;
         }
 
         const courierHtml =
-          t.status === 'transferring'
+          item.status === 'transferring'
             ? `<span class="progress-courier" aria-hidden="true">${renderWingedParcelSvg(24)}</span>`
             : '';
 
         const verifiedBadge =
-          t.status === 'completed' ? `<span aria-hidden="true">${renderVerifiedCheckSvg(20)}</span>` : '';
+          item.status === 'completed' ? `<span aria-hidden="true">${renderVerifiedCheckSvg(20)}</span>` : '';
 
-        const firstFile = t.files[0];
+        const firstFile = item.files[0];
         const fileKind = classifyFileType(
-          firstFile?.name ?? t.title,
+          firstFile?.name ?? item.title,
           firstFile?.mime ?? '',
-          t.isFolder || t.files.length > 1,
+          item.isFolder || item.files.length > 1,
         );
         const countBadge =
-          t.files.length > 1 ? `<span class="transfer-thumb-count">×${t.files.length}</span>` : '';
-        const mediaHtml = t.previewUrl
+          item.files.length > 1 ? `<span class="transfer-thumb-count">×${item.files.length}</span>` : '';
+        const mediaHtml = item.previewUrl
           ? `<div class="transfer-media">
               <button
                 type="button"
                 class="transfer-thumb-btn"
-                data-preview-url="${escapeHtml(t.previewUrl)}"
-                data-preview-title="${escapeHtml(t.title)}"
-                title="点击查看大图预览"
+                data-preview-url="${escapeHtml(item.previewUrl)}"
+                data-preview-title="${escapeHtml(item.title)}"
+                title="${t('点击查看大图预览', 'Click to preview full image')}"
               >
-                <img class="transfer-thumb" src="${escapeHtml(t.previewUrl)}" alt="${escapeHtml(t.title)}" />
+                <img class="transfer-thumb" src="${escapeHtml(item.previewUrl)}" alt="${escapeHtml(item.title)}" />
                 ${countBadge}
               </button>
             </div>`
           : `<div class="transfer-media">
               <span class="transfer-type-icon" data-kind="${fileKind}" aria-hidden="true">
-                ${renderFileTypeIconSvg(firstFile?.name ?? t.title, firstFile?.mime ?? '', t.isFolder || t.files.length > 1, 28)}
+                ${renderFileTypeIconSvg(firstFile?.name ?? item.title, firstFile?.mime ?? '', item.isFolder || item.files.length > 1, 28)}
               </span>
             </div>`;
 
@@ -608,13 +643,13 @@ export class SessionView {
           : '';
 
         return `
-          <article class="transfer-row" data-tid="${escapeHtml(t.transferId)}" data-status="${t.status}">
+          <article class="transfer-row" data-tid="${escapeHtml(item.transferId)}" data-status="${item.status}">
             <div class="transfer-row-top">
               ${mediaHtml}
               <div class="transfer-file-info">
                 <div class="transfer-file-title" style="display:flex;align-items:center;gap:0.4rem;">
                   ${verifiedBadge}
-                  <span>${dirText}：${escapeHtml(t.title)}</span>
+                  <span>${dirText}${dirSep}${escapeHtml(item.title)}</span>
                 </div>
                 <div class="transfer-meta tabular">${escapeHtml(metaLine)}</div>
               </div>
@@ -664,7 +699,7 @@ export class SessionView {
     listEl.querySelectorAll<HTMLButtonElement>('[data-preview-url]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const url = btn.dataset.previewUrl;
-        const title = btn.dataset.previewTitle || '图片预览';
+        const title = btn.dataset.previewTitle || t('图片预览', 'Image Preview');
         if (url) {
           this.callbacks.onPreviewImage?.(url, title);
         }
@@ -672,53 +707,88 @@ export class SessionView {
     });
   }
 
-  private formatTransferModeTag(t: TransferProgressSnapshot): string {
-    const base = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
-    return t.status === 'waiting_accept' ? `提议 ${base}` : base;
+  private localizeSinkSummary(summary: string | undefined): string | undefined {
+    if (!summary) return undefined;
+    if (isEn()) {
+      switch (summary) {
+        case '已完成下载':
+          return 'Saved';
+        case '已打包为 ZIP 下载':
+          return 'Saved as ZIP';
+        case '已写入所选文件夹':
+          return 'Saved to folder';
+        case '已保存至所选文件':
+          return 'Saved to file';
+        case '已通过浏览器原生流式下载保存':
+          return 'Saved via native stream';
+        default:
+          return summary;
+      }
+    }
+    switch (summary) {
+      case 'Saved':
+        return '已完成下载';
+      case 'Saved as ZIP':
+        return '已打包为 ZIP 下载';
+      case 'Saved to folder':
+        return '已写入所选文件夹';
+      case 'Saved to file':
+        return '已保存至所选文件';
+      case 'Saved via native stream':
+        return '已通过浏览器原生流式下载保存';
+      default:
+        return summary;
+    }
   }
 
-  private formatTransferMetaLine(t: TransferProgressSnapshot, pct: number): string {
-    const modeTag = this.formatTransferModeTag(t);
-    if (t.status === 'transferring') {
-      return `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%)`;
+  private formatTransferModeTag(item: TransferProgressSnapshot): string {
+    const base = item.transportMode === 'lan-stream' ? `⚡ ${t('高速中转', 'LAN Relay')}` : `🔗 ${t('纯 P2P', 'Pure P2P')}`;
+    return item.status === 'waiting_accept' ? `${t('提议 ', 'Proposed ')}${base}` : base;
+  }
+
+  private formatTransferMetaLine(item: TransferProgressSnapshot, pct: number): string {
+    const modeTag = this.formatTransferModeTag(item);
+    if (item.status === 'transferring') {
+      return `${modeTag} · ${formatBytes(item.bytesTransferred)} / ${formatBytes(item.totalBytes)} (${pct}%)`;
     }
-    const statusText = this.formatTransferStatusText(t);
-    if (t.status === 'completed') {
-      const timeSuffix = t.completedAt
-        ? ` · ${new Date(t.completedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+    const statusText = this.formatTransferStatusText(item);
+    if (item.status === 'completed') {
+      const timeSuffix = item.completedAt
+        ? ` · ${new Date(item.completedAt).toLocaleTimeString(getTimeLocale(), { hour: '2-digit', minute: '2-digit' })}`
         : '';
-      return `${modeTag} · ${formatBytes(t.totalBytes)} · ${statusText}${timeSuffix}`;
+      return `${modeTag} · ${formatBytes(item.totalBytes)} · ${statusText}${timeSuffix}`;
     }
-    return `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
+    return `${modeTag} · ${formatBytes(item.bytesTransferred)} / ${formatBytes(item.totalBytes)} (${pct}%) · ${statusText}`;
   }
 
-  private formatTransferStatusText(t: TransferProgressSnapshot): string {
-    return t.status === 'waiting_accept'
-      ? t.direction === 'send'
-        ? '等待对方同意接收'
-        : '等待你点击同意保存'
-      : t.status === 'transferring'
-        ? '正在传输'
-        : t.status === 'paused'
-          ? '已暂停，可随时恢复'
-          : t.status === 'verifying'
-            ? '正在完成 SHA-256 校验'
-            : t.status === 'completed'
-              ? t.transportMode === 'lan-stream' && t.canPause === false
-                ? (t.sinkSummary ? `${t.sinkSummary} · HTTPS 流式直下完成` : '已完成高速流式传输')
-                : (t.sinkSummary ? `${t.sinkSummary} · SHA-256 校验通过` : '已完成且 SHA-256 校验通过')
-              : t.status === 'rejected'
-                ? '对方已拒绝接收'
-                : t.status === 'cancelled'
-                  ? '已取消'
-                  : t.errorMessage || '传输异常';
+  private formatTransferStatusText(item: TransferProgressSnapshot): string {
+    const sinkSummary = this.localizeSinkSummary(item.sinkSummary);
+    return item.status === 'waiting_accept'
+      ? item.direction === 'send'
+        ? t('等待对方同意接收', 'Waiting for peer approval')
+        : t('等待你点击同意保存', 'Waiting for your confirmation')
+      : item.status === 'transferring'
+        ? t('正在传输', 'Transferring')
+        : item.status === 'paused'
+          ? t('已暂停，可随时恢复', 'Paused')
+          : item.status === 'verifying'
+            ? t('正在完成 SHA-256 校验', 'Verifying SHA-256 checksum')
+            : item.status === 'completed'
+              ? item.transportMode === 'lan-stream' && item.canPause === false
+                ? (sinkSummary ? `${sinkSummary} · ${t('HTTPS 流式直下完成', 'HTTPS stream complete')}` : t('已完成高速流式传输', 'Stream transfer complete'))
+                : (sinkSummary ? `${sinkSummary} · ${t('SHA-256 校验通过', 'SHA-256 verified')}` : t('已完成且 SHA-256 校验通过', 'Complete · SHA-256 verified'))
+              : item.status === 'rejected'
+                ? t('对方已拒绝接收', 'Declined by peer')
+                : item.status === 'cancelled'
+                  ? t('已取消', 'Cancelled')
+                  : item.errorMessage || t('传输异常', 'Transfer failed');
   }
 
   private renderMessages(): void {
     const feedEl = this.container.querySelector<HTMLElement>('#chat-feed');
     if (!feedEl) return;
 
-    const completedCount = this.transfers.filter((t) => t.status === 'completed').length;
+    const completedCount = this.transfers.filter((tr) => tr.status === 'completed').length;
     const lastMsg = this.messages[this.messages.length - 1];
     const chatSig = `${this.messages.length}:${lastMsg?.id ?? ''}:c${completedCount}:t${this.transfers.length > 0 ? 1 : 0}`;
     if (chatSig === this.lastChatRenderSig) {
@@ -729,20 +799,32 @@ export class SessionView {
     if (this.messages.length === 0 && this.transfers.length === 0) {
       feedEl.innerHTML = `
         <p class="panel-subtitle" style="text-align:center;padding:2.5rem 0;">
-          拖入文件或发送第一条消息，数据将直接发往对方终端。
+          ${t('拖入文件或发送第一条消息，数据将直接发往对方终端。', 'Drop files or send a message to start transferring directly.')}
         </p>
       `;
       return;
     }
 
     const summaryParts: string[] = [];
-    if (this.messages.length > 0) summaryParts.push(`${this.messages.length} 条消息`);
-    if (completedCount > 0) summaryParts.push(`${completedCount} 次文件传输`);
+    if (this.messages.length > 0) {
+      summaryParts.push(
+        isEn()
+          ? `${this.messages.length} ${this.messages.length === 1 ? 'message' : 'messages'}`
+          : `${this.messages.length} 条消息`,
+      );
+    }
+    if (completedCount > 0) {
+      summaryParts.push(
+        isEn()
+          ? `${completedCount} ${completedCount === 1 ? 'transfer' : 'transfers'}`
+          : `${completedCount} 次文件传输`,
+      );
+    }
     const historyHeaderHtml =
       summaryParts.length > 0
         ? `<div class="chat-history-bar">
-            <span>已本地保存 ${summaryParts.join(' · ')}</span>
-            <button type="button" class="chat-clear-btn" id="btn-clear-chat">清空记录</button>
+            <span>${t('已本地保存 ', 'Saved locally: ')}${summaryParts.join(' · ')}</span>
+            <button type="button" class="chat-clear-btn" id="btn-clear-chat">${t('清空记录', 'Clear')}</button>
           </div>`
         : '';
 
@@ -750,7 +832,7 @@ export class SessionView {
       historyHeaderHtml +
       this.messages
         .map((m) => {
-          const timeStr = new Date(m.sentAt).toLocaleTimeString('zh-CN', {
+          const timeStr = new Date(m.sentAt).toLocaleTimeString(getTimeLocale(), {
             hour: '2-digit',
             minute: '2-digit',
           });
@@ -760,7 +842,7 @@ export class SessionView {
             <div class="chat-bubble-row ${newClass}" data-self="${m.fromSelf}">
               <div class="chat-bubble">${escapeHtml(m.text)}</div>
               <div class="chat-meta-row">
-                <button type="button" class="chat-copy-btn" data-copy-id="${escapeHtml(m.id)}">复制</button>
+                <button type="button" class="chat-copy-btn" data-copy-id="${escapeHtml(m.id)}">${t('复制', 'Copy')}</button>
                 <span class="chat-time tabular">${timeStr}</span>
               </div>
             </div>

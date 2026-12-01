@@ -16,6 +16,7 @@ import {
   sha256Block,
 } from './sha256';
 import { isImageFile } from '../ui/icons';
+import { formatTransferTitle, t } from '../ui/i18n';
 
 export interface PeerTransport {
   peerId: string;
@@ -417,7 +418,7 @@ export class TransferSender {
         if (!msg.ok) {
           job.status = 'error';
           job.speedBps = 0;
-          job.errorMessage = `文件校验不一致（#${msg.fileIndex + 1}）`;
+          job.errorMessage = t(`文件校验不一致（#${msg.fileIndex + 1}）`, `File checksum mismatch (#${msg.fileIndex + 1})`);
           this.stopTelemetry(job);
           job.wakeSignal?.();
           this.emit(this.snapshot(job));
@@ -620,7 +621,7 @@ export class TransferSender {
         } else if (job.status === 'paused' || job.status === 'cancelled') {
           resolve();
         } else {
-          reject(new Error(`高速中转上传失败 (HTTP ${xhr.status})`));
+          reject(new Error(t(`高速中转上传失败 (HTTP ${xhr.status})`, `LAN Relay upload failed (HTTP ${xhr.status})`)));
         }
       };
 
@@ -629,7 +630,7 @@ export class TransferSender {
         if (job.status === 'paused' || job.status === 'cancelled') {
           resolve();
         } else {
-          reject(new Error('高速中转网络连接中断'));
+          reject(new Error(t('高速中转网络连接中断', 'LAN Relay network connection lost')));
         }
       };
 
@@ -903,12 +904,7 @@ export class TransferSender {
   }
 
   private snapshot(job: OutgoingTransferJob): TransferProgressSnapshot {
-    const title =
-      job.isFolder && job.rootName
-        ? `${job.rootName}（${job.items.length} 个文件）`
-        : job.items.length === 1
-          ? job.items[0].name
-          : `${job.items[0].name} 等 ${job.items.length} 个文件`;
+    const title = formatTransferTitle(job.isFolder, job.rootName, job.items);
 
     return {
       transferId: job.transferId,

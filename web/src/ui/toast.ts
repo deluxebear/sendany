@@ -1,4 +1,5 @@
 import { hasOpenModalDialog } from './dialog';
+import { t } from './i18n';
 
 export type ToastTone = 'info' | 'success' | 'warn' | 'error';
 
@@ -41,7 +42,7 @@ export class ToastManager {
       this.region.id = 'toast-region';
       this.region.className = 'toast-region';
       this.region.setAttribute('role', 'region');
-      this.region.setAttribute('aria-label', '通知');
+      this.region.setAttribute('aria-label', t('通知', 'Notifications'));
       document.body.appendChild(this.region);
     }
 
@@ -77,7 +78,7 @@ export class ToastManager {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'toast-close';
-    closeBtn.setAttribute('aria-label', '关闭通知');
+    closeBtn.setAttribute('aria-label', t('关闭通知', 'Dismiss notification'));
     closeBtn.textContent = '×';
 
     toast.append(textSpan, closeBtn);

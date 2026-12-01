@@ -14,6 +14,7 @@ import {
   sha256Block,
 } from './sha256';
 import { isImageFile } from '../ui/icons';
+import { formatTransferTitle, t } from '../ui/i18n';
 import type { PeerTransport } from './sender';
 
 type DiskSinkKind = 'fsa-file' | 'fsa-dir' | 'opfs-file' | 'opfs-zip' | 'blob' | 'relay-native';
@@ -459,7 +460,7 @@ export class TransferReceiver {
           job.status = 'error';
           job.speedBps = 0;
           job.etaSeconds = null;
-          job.errorMessage = '高速中转流传输中断';
+          job.errorMessage = t('高速中转流传输中断', 'LAN Relay stream interrupted');
           this.emit(this.snapshot(job));
           return;
         }
@@ -470,7 +471,7 @@ export class TransferReceiver {
           job.activeRelayToken = null;
           job.verifiedCount = 1;
           job.completedPriorBytes = fileMeta.size;
-          job.sinkSummary = '已通过浏览器原生流式下载保存';
+          job.sinkSummary = t('已通过浏览器原生流式下载保存', 'Saved via native stream');
           job.status = 'completed';
           job.completedAt = Date.now();
           job.speedBps = 0;
@@ -844,7 +845,7 @@ export class TransferReceiver {
         cache: 'no-store',
       });
       if (!resp.ok) {
-        throw new Error(`高速中转流读取失败 (HTTP ${resp.status})`);
+        throw new Error(t(`高速中转流读取失败 (HTTP ${resp.status})`, `LAN Relay stream error (HTTP ${resp.status})`));
       }
 
       let offset = startOffset;
@@ -902,7 +903,7 @@ export class TransferReceiver {
       }
 
       if (offset < fileMeta.size) {
-        throw new Error(`高速中转流提前中断（${offset}/${fileMeta.size}）`);
+        throw new Error(t(`高速中转流提前中断（${offset}/${fileMeta.size}）`, `LAN Relay stream ended early (${offset}/${fileMeta.size})`));
       }
 
       this.chainJob(job, async () => {
@@ -1218,7 +1219,7 @@ export class TransferReceiver {
         job.status = 'error';
         job.speedBps = 0;
         this.stopTelemetry(job);
-        job.errorMessage = `${fileMeta.name} 缺少分块校验数据 (#${b})`;
+        job.errorMessage = t(`${fileMeta.name} 缺少分块校验数据 (#${b})`, `${fileMeta.name} missing block checksum (#${b})`);
         this.emit(this.snapshot(job));
         return;
       }
@@ -1269,7 +1270,7 @@ export class TransferReceiver {
       job.status = 'error';
       job.speedBps = 0;
       this.stopTelemetry(job);
-      job.errorMessage = `${fileMeta.name} 完整性校验失败，文件可能已损坏`;
+      job.errorMessage = t(`${fileMeta.name} 完整性校验失败，文件可能已损坏`, `${fileMeta.name} checksum failed; file may be corrupted`);
       this.emit(this.snapshot(job));
       return;
     }
@@ -1320,22 +1321,22 @@ export class TransferReceiver {
     }
 
     if (job.sinkKind === 'fsa-dir') {
-      job.sinkSummary = '已写入所选文件夹';
+      job.sinkSummary = t('已写入所选文件夹', 'Saved to folder');
     } else if (job.sinkKind === 'fsa-file') {
-      job.sinkSummary = '已保存至所选文件';
+      job.sinkSummary = t('已保存至所选文件', 'Saved to file');
     } else if (job.sinkKind === 'opfs-zip' && job.opfsZipKey) {
       const res = await this.diskWorker.call<{ file: File }>({
         op: 'zipFinalize',
         key: job.opfsZipKey,
       });
       job.downloadFile = res.file;
-      job.sinkSummary = '已打包为 ZIP 下载';
+      job.sinkSummary = t('已打包为 ZIP 下载', 'Saved as ZIP');
       triggerBrowserDownload(res.file, job.downloadFilename || 'SendAny-Files.zip');
     } else if (job.sinkKind === 'opfs-file' && job.downloadFile) {
-      job.sinkSummary = '已完成下载';
+      job.sinkSummary = t('已完成下载', 'Saved');
       triggerBrowserDownload(job.downloadFile, job.downloadFilename || fileMeta.name);
     } else if (job.sinkKind === 'blob' && job.completedBlobs) {
-      job.sinkSummary = '已完成下载';
+      job.sinkSummary = t('已完成下载', 'Saved');
       for (const entry of job.completedBlobs) {
         triggerBrowserDownload(entry.blob, entry.file.name);
       }
@@ -1414,12 +1415,7 @@ export class TransferReceiver {
   }
 
   private snapshot(job: IncomingTransferJob): TransferProgressSnapshot {
-    const title =
-      job.isFolder && job.rootName
-        ? `${job.rootName}（${job.files.length} 个文件）`
-        : job.files.length === 1
-          ? job.files[0].name
-          : `${job.files[0].name} 等 ${job.files.length} 个文件`;
+    const title = formatTransferTitle(job.isFolder, job.rootName, job.files);
 
     const currentProgress = Math.max(job.contiguousFlushedBytes, job.bytesReceivedForCurrentFile);
 

@@ -2,6 +2,8 @@
  * P2P DataChannel & LAN HTTPS stream control & binary framing protocol.
  */
 
+import { isEn } from '../ui/i18n';
+
 export type TransportMode = 'lan-stream' | 'webrtc';
 export type RelayReceiveMode = 'fetch' | 'native';
 
@@ -249,8 +251,18 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDuration(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return '计算中';
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) {
+    return isEn() ? 'Calculating...' : '计算中';
+  }
   const rounded = Math.ceil(seconds);
+  if (isEn()) {
+    if (rounded < 60) return `${rounded}s`;
+    const mins = Math.floor(rounded / 60);
+    const secs = rounded % 60;
+    if (mins < 60) return `${mins}m ${secs}s`;
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+  }
   if (rounded < 60) return `${rounded} 秒`;
   const mins = Math.floor(rounded / 60);
   const secs = rounded % 60;
