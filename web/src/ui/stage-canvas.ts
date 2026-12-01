@@ -1,5 +1,5 @@
 import type { TransportMode } from '../transfer/protocol';
-import type { ColorScheme, ThemeStyle } from './theme';
+import type { ColorScheme } from './theme';
 
 export interface PeerTransferVisualState {
   transferring: boolean;
@@ -54,15 +54,6 @@ interface BeamEffect {
   color: string;
 }
 
-interface CausticMote {
-  nx: number;
-  ny: number;
-  vx: number;
-  vy: number;
-  r: number;
-  alpha: number;
-}
-
 interface PeerStreamAnimState {
   phase: number;
   smoothedSpeedBps: number;
@@ -86,15 +77,12 @@ interface FloatingPopup {
 
 export class StageCanvasEngine {
   private readonly ctx: CanvasRenderingContext2D | null;
-  private theme: ThemeStyle = 'orbit';
-  private scheme: ColorScheme = 'light';
+  private scheme: ColorScheme = 'dark';
   private width = 0;
   private height = 0;
   private dpr = 1;
   private rafId = 0;
   private lastTimestamp = 0;
-  private radarAngle = 0;
-  private lastSweepTestAngle = 0;
   private reducedMotion: boolean;
 
   private selfAnchor: StagePoint = { x: 0, y: 0 };
@@ -106,7 +94,6 @@ export class StageCanvasEngine {
 
   private readonly bursts: BurstEffect[] = [];
   private readonly beams: BeamEffect[] = [];
-  private readonly motes: CausticMote[] = [];
   private readonly stars: StarParticle[] = [];
   private readonly floatingTexts: FloatingPopup[] = [];
   private readonly peerAnim = new Map<string, PeerStreamAnimState>();
@@ -117,17 +104,6 @@ export class StageCanvasEngine {
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d');
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-
-    for (let i = 0; i < 24; i++) {
-      this.motes.push({
-        nx: Math.random(),
-        ny: Math.random(),
-        vx: (Math.random() - 0.5) * 0.014,
-        vy: (Math.random() - 0.5) * 0.012,
-        r: 1.4 + Math.random() * 2.4,
-        alpha: 0.16 + Math.random() * 0.25,
-      });
-    }
 
     for (let i = 0; i < 48; i++) {
       this.stars.push({
@@ -159,8 +135,7 @@ export class StageCanvasEngine {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
-  setAppearance(theme: ThemeStyle, scheme: ColorScheme): void {
-    this.theme = theme;
+  setAppearance(scheme: ColorScheme): void {
     this.scheme = scheme;
     if (this.reducedMotion) {
       this.renderStatic();
@@ -298,28 +273,10 @@ export class StageCanvasEngine {
   }
 
   private getAccentColor(kind: 'accent' | 'mint' | 'secondary'): string {
-    if (this.theme === 'arcade') {
-      if (this.scheme === 'dark') {
-        return kind === 'mint' ? '#39ff88' : kind === 'secondary' ? '#00e5ff' : '#ff3e9d';
-      }
-      return kind === 'mint' ? '#059669' : kind === 'secondary' ? '#2563eb' : '#ff3b6b';
+    if (this.scheme === 'dark') {
+      return kind === 'mint' ? '#39ff88' : kind === 'secondary' ? '#00e5ff' : '#ff3e9d';
     }
-    if (this.theme === 'radar') {
-      if (this.scheme === 'dark') {
-        return kind === 'mint' ? '#00f59b' : kind === 'secondary' ? '#00d9ff' : '#00f59b';
-      }
-      return kind === 'mint' ? '#0b7a75' : kind === 'secondary' ? '#2563eb' : '#d84322';
-    }
-    if (this.theme === 'tactile') {
-      return kind === 'mint' ? '#0d8a66' : kind === 'secondary' ? '#2563eb' : '#ff4d00';
-    }
-    return kind === 'mint'
-      ? '#0d8a66'
-      : kind === 'secondary'
-        ? this.scheme === 'dark'
-          ? '#60a5fa'
-          : '#2563eb'
-        : '#ff5d3a';
+    return kind === 'mint' ? '#059669' : kind === 'secondary' ? '#2563eb' : '#ff3b6b';
   }
 
   private computeSpeedNorm(speedBps: number): number {
@@ -337,15 +294,7 @@ export class StageCanvasEngine {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    if (this.theme === 'orbit') {
-      this.drawOrbitStage(ctx, now, dt);
-    } else if (this.theme === 'tactile') {
-      this.drawTactileStage(ctx, now, dt);
-    } else if (this.theme === 'arcade') {
-      this.drawArcadeStage(ctx, now, dt);
-    } else {
-      this.drawRadarStage(ctx, now, dt);
-    }
+    this.drawArcadeStage(ctx, now, dt);
 
     // Active transfer streams (speed-responsive file packet icons + slipstream trails)
     for (const peer of this.peerAnchors) {
@@ -401,15 +350,11 @@ export class StageCanvasEngine {
       const ease = 1 - Math.pow(1 - p, 3);
       const radius = burst.kind === 'echo' ? 18 + ease * 42 : 16 + ease * 68;
       ctx.beginPath();
-      if (this.theme === 'arcade') {
-        ctx.moveTo(burst.x, burst.y - radius);
-        ctx.lineTo(burst.x + radius, burst.y);
-        ctx.lineTo(burst.x, burst.y + radius);
-        ctx.lineTo(burst.x - radius, burst.y);
-        ctx.closePath();
-      } else {
-        ctx.arc(burst.x, burst.y, radius, 0, Math.PI * 2);
-      }
+      ctx.moveTo(burst.x, burst.y - radius);
+      ctx.lineTo(burst.x + radius, burst.y);
+      ctx.lineTo(burst.x, burst.y + radius);
+      ctx.lineTo(burst.x - radius, burst.y);
+      ctx.closePath();
       ctx.strokeStyle = burst.color;
       ctx.globalAlpha = (1 - p) * (burst.kind === 'echo' ? 0.55 : 0.72);
       ctx.lineWidth = burst.kind === 'arrival' ? 2.6 : 1.8;
@@ -443,86 +388,6 @@ export class StageCanvasEngine {
     ctx.restore();
   }
 
-  private drawOrbitStage(ctx: CanvasRenderingContext2D, now: number, dt: number): void {
-    const cx = this.selfAnchor.x || this.width / 2;
-    const cy = this.selfAnchor.y || this.height * 0.84;
-    const maxR = Math.hypot(this.width * 0.55, this.height * 0.75);
-
-    // Concentric acoustic orbital rings centered on self beacon
-    const ringStroke = this.scheme === 'dark' ? 'rgba(148, 184, 255, 0.14)' : 'rgba(37, 99, 235, 0.11)';
-    ctx.strokeStyle = ringStroke;
-    ctx.lineWidth = 1;
-    for (const frac of [0.24, 0.44, 0.66, 0.88]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, maxR * frac, Math.PI * 1.02, Math.PI * 1.98);
-      ctx.stroke();
-    }
-
-    // Expanding sonar waves from self beacon
-    if (!this.reducedMotion) {
-      for (let i = 0; i < 2; i++) {
-        const phase = ((now / 3800) + i * 0.5) % 1;
-        const r = 28 + phase * Math.min(this.width, this.height) * 0.55;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
-        ctx.strokeStyle = this.scheme === 'dark' ? 'rgba(96, 165, 250, 0.35)' : 'rgba(255, 93, 58, 0.24)';
-        ctx.globalAlpha = (1 - phase) * 0.8;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // Soft floating caustic motes
-    const moteColor = this.scheme === 'dark' ? '#93c5fd' : '#ff7b5c';
-    ctx.fillStyle = moteColor;
-    for (const m of this.motes) {
-      if (dt > 0) {
-        m.nx = (m.nx + m.vx * dt + 1) % 1;
-        m.ny = (m.ny + m.vy * dt + 1) % 1;
-      }
-      ctx.globalAlpha = m.alpha;
-      ctx.beginPath();
-      ctx.arc(m.nx * this.width, m.ny * this.height, m.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    const relay = this.relayAnchor?.visible ? this.relayAnchor : null;
-    if (relay && this.peerAnchors.length > 0) {
-      const anySelected = this.peerAnchors.some((p) => p.selected);
-      const anyConnected = this.peerAnchors.some((p) => p.connected);
-      this.drawIdleDashedCurve(
-        ctx,
-        { x: cx, y: cy },
-        relay,
-        0,
-        anySelected ? this.getAccentColor('accent') : this.getAccentColor('mint'),
-        anySelected ? 0.42 : anyConnected ? 0.32 : 0.2,
-        anySelected ? 1.8 : 1.4,
-        now,
-      );
-    }
-
-    // Links to connected/selected peers (via relay server in lan-stream mode, direct in webrtc)
-    for (const peer of this.peerAnchors) {
-      if (!peer.connected && !peer.selected && !relay) continue;
-      if (peer.transferring) continue;
-      const origin = relay ?? { x: cx, y: cy };
-      const curveBias = Math.abs(peer.x - origin.x) < 12 ? 0 : -18;
-      this.drawIdleDashedCurve(
-        ctx,
-        origin,
-        peer,
-        curveBias,
-        peer.selected ? this.getAccentColor('accent') : this.getAccentColor('mint'),
-        peer.selected ? 0.38 : peer.connected ? 0.24 : 0.14,
-        peer.selected ? 1.8 : 1.2,
-        now,
-      );
-    }
-  }
-
   private drawIdleDashedCurve(
     ctx: CanvasRenderingContext2D,
     from: StagePoint,
@@ -548,178 +413,6 @@ export class StageCanvasEngine {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
-  }
-
-  private drawTactileStage(ctx: CanvasRenderingContext2D, now: number, _dt: number): void {
-    // Precision technical rail and live micro-oscilloscope along bottom telemetry strip
-    const yBase = this.height - 20;
-    const xStart = 20;
-    const xEnd = this.width - 20;
-    if (xEnd <= xStart + 40) return;
-
-    const gridColor = this.scheme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(23,23,23,0.09)';
-    ctx.strokeStyle = gridColor;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(xStart, yBase);
-    ctx.lineTo(xEnd, yBase);
-    ctx.stroke();
-
-    // Scale oscilloscope amplitude & frequency with real throughput
-    let activeCount = 0;
-    let maxSpeed = 0;
-    let connectedCount = 0;
-    for (const p of this.peerAnchors) {
-      if (p.connected) connectedCount++;
-      if (p.transferring) {
-        activeCount++;
-        maxSpeed = Math.max(maxSpeed, p.speedBps);
-      }
-    }
-    const speedNorm = this.computeSpeedNorm(maxSpeed);
-    const amp = activeCount > 0 ? 4.5 + speedNorm * 8.5 : connectedCount > 0 ? 2.4 : 0.9;
-    const freqScale = activeCount > 0 ? 0.006 + speedNorm * 0.012 : 0.004;
-
-    ctx.beginPath();
-    const steps = 56;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const x = xStart + (xEnd - xStart) * t;
-      const env = Math.sin(t * Math.PI);
-      const wave =
-        Math.sin(t * (14 + speedNorm * 12) - now * freqScale) *
-        Math.cos(t * 5 + now * 0.002) *
-        amp *
-        env;
-      const y = yBase + wave;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = activeCount > 0 ? this.getAccentColor('accent') : this.getAccentColor('mint');
-    ctx.globalAlpha = activeCount > 0 ? 0.5 + speedNorm * 0.35 : 0.35;
-    ctx.lineWidth = 1.4 + speedNorm * 0.8;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-
-  private drawRadarStage(ctx: CanvasRenderingContext2D, now: number, dt: number): void {
-    const relay = this.relayAnchor?.visible ? this.relayAnchor : null;
-    const cx = relay ? relay.x : this.selfAnchor.x || this.width / 2;
-    const cy = relay ? relay.y : this.selfAnchor.y || this.height / 2;
-    const maxR = Math.min(this.width, this.height) * 0.43;
-    if (maxR <= 24) return;
-
-    const ringStroke =
-      this.scheme === 'dark' ? 'rgba(0, 245, 155, 0.16)' : 'rgba(11, 122, 117, 0.18)';
-    const crossStroke =
-      this.scheme === 'dark' ? 'rgba(0, 217, 255, 0.1)' : 'rgba(11, 122, 117, 0.11)';
-
-    // Crosshairs centered on active hub (relay server or self)
-    ctx.strokeStyle = crossStroke;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx - maxR * 1.06, cy);
-    ctx.lineTo(cx + maxR * 1.06, cy);
-    ctx.moveTo(cx, cy - maxR * 1.06);
-    ctx.lineTo(cx, cy + maxR * 1.06);
-    ctx.stroke();
-
-    // Polar rings
-    ctx.strokeStyle = ringStroke;
-    for (const frac of [0.34, 0.68, 1.0]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Perimeter degree ticks
-    for (let deg = 0; deg < 360; deg += 15) {
-      const rad = (deg * Math.PI) / 180;
-      const inner = deg % 45 === 0 ? maxR * 0.94 : maxR * 0.97;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
-      ctx.lineTo(cx + Math.cos(rad) * maxR, cy + Math.sin(rad) * maxR);
-      ctx.stroke();
-    }
-
-    // Rotating sonar sweep wedge
-    if (!this.reducedMotion) {
-      const prevAngle = this.lastSweepTestAngle;
-      this.radarAngle = (this.radarAngle + dt * 0.9) % (Math.PI * 2);
-      this.lastSweepTestAngle = this.radarAngle;
-
-      // Trigger echo pulse when radar sweep passes a peer
-      for (const peer of this.peerAnchors) {
-        const ang = (Math.atan2(peer.y - cy, peer.x - cx) + Math.PI * 2) % (Math.PI * 2);
-        const crossed =
-          prevAngle <= this.radarAngle
-            ? ang >= prevAngle && ang < this.radarAngle
-            : ang >= prevAngle || ang < this.radarAngle;
-        if (crossed) {
-          this.bursts.push({
-            x: peer.x,
-            y: peer.y,
-            startedAt: now,
-            duration: 900,
-            color: this.getAccentColor('secondary'),
-            kind: 'echo',
-          });
-        }
-      }
-
-      const sweepSpan = 0.65;
-      const grad = ctx.createConicGradient(this.radarAngle - sweepSpan, cx, cy);
-      const baseRgb = this.scheme === 'dark' ? '0, 245, 155' : '11, 122, 117';
-      grad.addColorStop(0, `rgba(${baseRgb}, 0)`);
-      grad.addColorStop(0.08, `rgba(${baseRgb}, 0.16)`);
-      grad.addColorStop(0.11, `rgba(${baseRgb}, 0.28)`);
-      grad.addColorStop(0.115, `rgba(${baseRgb}, 0)`);
-      grad.addColorStop(1, `rgba(${baseRgb}, 0)`);
-
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, maxR, this.radarAngle - sweepSpan, this.radarAngle);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Leading edge beam
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(this.radarAngle) * maxR, cy + Math.sin(this.radarAngle) * maxR);
-      ctx.strokeStyle = this.getAccentColor('mint');
-      ctx.globalAlpha = 0.6;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-
-    if (relay && this.selfAnchor.x > 0) {
-      ctx.beginPath();
-      ctx.moveTo(this.selfAnchor.x, this.selfAnchor.y);
-      ctx.lineTo(relay.x, relay.y);
-      ctx.strokeStyle = this.getAccentColor('mint');
-      ctx.globalAlpha = 0.42;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-
-    // Telemetry lines to connected/selected peers
-    for (const peer of this.peerAnchors) {
-      if (!peer.connected && !peer.selected && !relay) continue;
-      if (peer.transferring) continue;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(peer.x, peer.y);
-      ctx.strokeStyle = peer.selected
-        ? this.getAccentColor('secondary')
-        : this.getAccentColor('mint');
-      ctx.globalAlpha = peer.selected ? 0.55 : peer.connected ? 0.3 : 0.16;
-      ctx.lineWidth = peer.selected ? 1.8 : 1.1;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
   }
 
   private drawArcadeStage(ctx: CanvasRenderingContext2D, now: number, dt: number): void {
@@ -882,7 +575,7 @@ export class StageCanvasEngine {
         peer.isFolder,
       );
     } else {
-      const curveBias = Math.abs(sourcePoint.x - destPoint.x) < 12 ? 0 : this.theme === 'tactile' ? 24 : -32;
+      const curveBias = Math.abs(sourcePoint.x - destPoint.x) < 12 ? 0 : -32;
       this.drawStreamSegment(
         ctx,
         sourcePoint,
@@ -959,19 +652,13 @@ export class StageCanvasEngine {
         ctx.stroke();
       }
 
-      // Oriented miniature file/folder or arcade cargo-rocket riding the packet front
+      // Oriented arcade cargo-rocket riding the packet front
       const pos = evalQuadBezier(from, cpx, cpy, to, t);
       const dx = 2 * (1 - t) * (cpx - from.x) + 2 * t * (to.x - cpx);
       const dy = 2 * (1 - t) * (cpy - from.y) + 2 * t * (to.y - cpy);
-      if (this.theme === 'arcade') {
-        const heading = Math.atan2(dy, dx);
-        const scale = 0.94 + speedNorm * 0.28;
-        this.drawArcadeCargoPacket(ctx, pos.x, pos.y, heading, color, isFolder, fadeEnvelope, scale, speedNorm);
-      } else {
-        const tilt = Math.max(-0.28, Math.min(0.28, dx / 260));
-        const scale = 0.88 + speedNorm * 0.24;
-        this.drawFilePacketIcon(ctx, pos.x, pos.y, tilt, color, isFolder, fadeEnvelope, scale);
-      }
+      const heading = Math.atan2(dy, dx);
+      const scale = 0.94 + speedNorm * 0.28;
+      this.drawArcadeCargoPacket(ctx, pos.x, pos.y, heading, color, isFolder, fadeEnvelope, scale, speedNorm);
     }
 
     ctx.globalAlpha = 1;
@@ -1024,79 +711,6 @@ export class StageCanvasEngine {
     // Glowing cargo core pixel inside crate
     ctx.fillStyle = isFolder ? gold : color;
     ctx.fillRect(-3.2, -2.5, 4.5, 5);
-
-    ctx.restore();
-  }
-
-  private drawFilePacketIcon(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    tiltRad: number,
-    color: string,
-    isFolder: boolean,
-    alpha: number,
-    scale: number,
-  ): void {
-    const fillSurface = this.scheme === 'dark' ? '#0f172a' : '#ffffff';
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tiltRad);
-    ctx.scale(scale, scale);
-    ctx.globalAlpha = alpha;
-
-    // Soft halo behind packet
-    ctx.beginPath();
-    ctx.arc(0, 0, 10, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.globalAlpha = alpha * 0.2;
-    ctx.fill();
-
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = fillSurface;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.65;
-    ctx.lineJoin = 'round';
-
-    if (isFolder) {
-      // Crisp miniature folder with top tab
-      ctx.beginPath();
-      ctx.moveTo(-6.5, -4.5);
-      ctx.lineTo(-1.5, -4.5);
-      ctx.lineTo(0.2, -2.6);
-      ctx.lineTo(6.5, -2.6);
-      ctx.lineTo(6.5, 4.8);
-      ctx.lineTo(-6.5, 4.8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      // Crisp miniature document sheet with folded corner + 2 micro text lines
-      ctx.beginPath();
-      ctx.moveTo(-5.5, -6.5);
-      ctx.lineTo(2.2, -6.5);
-      ctx.lineTo(5.5, -3.2);
-      ctx.lineTo(5.5, 6.5);
-      ctx.lineTo(-5.5, 6.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(2.2, -6.5);
-      ctx.lineTo(2.2, -3.2);
-      ctx.lineTo(5.5, -3.2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(-2.8, 0.2);
-      ctx.lineTo(2.8, 0.2);
-      ctx.moveTo(-2.8, 2.8);
-      ctx.lineTo(1.6, 2.8);
-      ctx.lineWidth = 1.25;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-    }
 
     ctx.restore();
   }

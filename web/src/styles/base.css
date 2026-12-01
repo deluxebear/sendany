@@ -100,10 +100,6 @@ button {
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-:root[data-theme='tactile'] .btn:active:not(:disabled) {
   transform: translateY(2px);
 }
 
@@ -245,31 +241,77 @@ dialog::backdrop {
   padding-top: 0.25rem;
 }
 
-.pwa-guide-list {
+.incoming-mode-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.55rem;
 }
 
-.pwa-guide-item {
-  padding: 0.75rem 0.9rem;
+.incoming-mode-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+.incoming-mode-options {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+}
+
+.incoming-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.8rem;
   border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
   background-color: var(--bg-soft);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+  cursor: pointer;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
 }
 
-.pwa-guide-item code {
-  display: inline-block;
+.incoming-mode-option:hover {
+  background-color: var(--bg-soft-hover);
+}
+
+.incoming-mode-option:has(input:checked) {
+  border-color: var(--accent-vivid);
+  background-color: var(--accent-tint);
+}
+
+.incoming-mode-option input[type='radio'] {
   margin-top: 0.2rem;
-  padding: 0.2rem 0.45rem;
-  border-radius: 6px;
-  background-color: var(--bg-surface-solid);
-  border: 1px solid var(--border-subtle);
-  font-size: 0.8rem;
-  word-break: break-all;
+  accent-color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.incoming-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.incoming-mode-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.incoming-mode-sub {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.incoming-mode-locked {
+  padding: 0.68rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--mint-border);
+  background-color: var(--mint-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
 }
 
 @supports not selector(:popover-open) {

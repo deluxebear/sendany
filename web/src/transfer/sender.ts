@@ -63,13 +63,27 @@ const PER_CHANNEL_HIGH_WATER = 4 * 1024 * 1024;
 const PER_CHANNEL_LOW_WATER = 1 * 1024 * 1024;
 const MAX_IN_FLIGHT_UNACKED_BYTES = 24 * 1024 * 1024;
 
+export interface NegotiatedModeEvent {
+  transferId: string;
+  peerId: string;
+  title: string;
+  from: TransportMode;
+  to: TransportMode;
+}
+
 export class TransferSender {
   private readonly jobs = new Map<string, OutgoingTransferJob>();
   private readonly listeners = new Set<(snap: TransferProgressSnapshot) => void>();
+  private readonly modeChangeListeners = new Set<(info: NegotiatedModeEvent) => void>();
 
   onUpdate(fn: (snap: TransferProgressSnapshot) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  onModeNegotiated(fn: (info: NegotiatedModeEvent) => void): () => void {
+    this.modeChangeListeners.add(fn);
+    return () => this.modeChangeListeners.delete(fn);
   }
 
   getJobsForPeer(peerId: string): TransferProgressSnapshot[] {
@@ -80,6 +94,20 @@ export class TransferSender {
       }
     }
     return list;
+  }
+
+  hasActiveJobs(): boolean {
+    for (const job of this.jobs.values()) {
+      if (
+        job.status === 'waiting_accept' ||
+        job.status === 'transferring' ||
+        job.status === 'paused' ||
+        job.status === 'verifying'
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   startBatch(
@@ -233,7 +261,24 @@ export class TransferSender {
       case 'accept': {
         const job = this.jobs.get(msg.transferId);
         if (!job) return;
-        job.transportMode = msg.transportMode ?? job.transportMode ?? 'webrtc';
+        const proposedMode = job.transportMode;
+        const negotiatedMode: TransportMode =
+          proposedMode === 'webrtc'
+            ? 'webrtc'
+            : (msg.transportMode ?? proposedMode ?? 'webrtc');
+        job.transportMode = negotiatedMode;
+        if (negotiatedMode !== proposedMode) {
+          const title = this.snapshot(job).title;
+          for (const fn of this.modeChangeListeners) {
+            fn({
+              transferId: job.transferId,
+              peerId: job.transport.peerId,
+              title,
+              from: proposedMode,
+              to: negotiatedMode,
+            });
+          }
+        }
         job.relayMode = msg.relayMode ?? 'fetch';
         job.streamNonce = msg.streamNonce ?? '';
         job.currentFileIndex = Math.max(0, msg.startFileIndex);

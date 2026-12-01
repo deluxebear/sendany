@@ -21,19 +21,14 @@ import {
 import { TransferReceiver } from './transfer/receiver';
 import { TransferSender, type PeerTransport } from './transfer/sender';
 import { closeTopLayerDialog, wireDialogEnhancements } from './ui/dialog';
-import { renderInstallIconSvg, renderSchemeIconSvg, renderSoundIconSvg } from './ui/icons';
+import { renderSchemeIconSvg, renderSoundIconSvg } from './ui/icons';
 import { LobbyView } from './ui/lobby';
 import { renderQrSvg } from './ui/qr';
 import { SessionView, type ChatMessageItem } from './ui/session';
 import { ArcadeStatsManager } from './ui/arcade-stats';
 import { SoundEngine } from './ui/sound';
-import { ThemeManager, type ThemeStyle } from './ui/theme';
+import { ThemeManager } from './ui/theme';
 import { ToastManager } from './ui/toast';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 const STORAGE_NAME_KEY = 'sendany_device_name';
 const STORAGE_ROOM_KEY = 'sendany_last_room';
@@ -45,6 +40,8 @@ const themeManager = new ThemeManager();
 const sound = new SoundEngine();
 const arcadeStats = new ArcadeStatsManager();
 const transferPeakSpeeds = new Map<string, number>();
+const transferMilestones = new Map<string, number>();
+const transferLastStatus = new Map<string, TransferProgressSnapshot['status']>();
 const rewardedTransfers = new Set<string>();
 const rewardTextByTransfer = new Map<string, string>();
 
@@ -56,15 +53,14 @@ const selfOnlineDot = document.getElementById('self-online-dot')!;
 const btnRenameSelf = document.getElementById('btn-rename-self') as HTMLButtonElement;
 const tabLobby = document.getElementById('tab-lobby')!;
 const tabRoom = document.getElementById('tab-room')!;
-const btnInstall = document.getElementById('btn-install-app') as HTMLButtonElement;
 const btnSchemeToggle = document.getElementById('btn-scheme-toggle') as HTMLButtonElement;
 const btnSoundToggle = document.getElementById('btn-sound-toggle') as HTMLButtonElement;
 const btnTransportMode = document.getElementById('btn-transport-mode') as HTMLButtonElement;
-const themeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]'));
 
 // Dialog elements
 const incomingDialog = document.getElementById('incoming-dialog') as HTMLDialogElement;
 const incomingDesc = document.getElementById('incoming-dialog-desc')!;
+const incomingModePanel = document.getElementById('incoming-mode-panel')!;
 const incomingAcceptBtn = document.getElementById('incoming-accept-btn') as HTMLButtonElement;
 const incomingRejectBtn = document.getElementById('incoming-reject-btn') as HTMLButtonElement;
 
@@ -82,11 +78,6 @@ const authErrorMsg = document.getElementById('auth-error-msg')!;
 
 const helpDialog = document.getElementById('help-dialog') as HTMLDialogElement;
 const helpCaSection = document.getElementById('help-ca-section')!;
-const iosInstallDialog = document.getElementById('ios-install-dialog') as HTMLDialogElement;
-const pwaInstallDialog = document.getElementById('pwa-install-dialog') as HTMLDialogElement;
-const pwaInstallStatusDesc = document.getElementById('pwa-install-status-desc')!;
-const pwaInstallSteps = document.getElementById('pwa-install-steps')!;
-const pwaDownloadCaLink = document.getElementById('pwa-download-ca-link') as HTMLAnchorElement;
 
 // State
 const deviceType = detectDeviceType();
@@ -123,8 +114,7 @@ const rtcSnapshots = new Map<string, PeerConnectionSnapshot>();
 const chatByPeer = new Map<string, ChatMessageItem[]>();
 const pendingOfferQueue: TransferProgressSnapshot[] = [];
 let activeIncomingTransferId: string | null = null;
-let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
-let swReady = false;
+let activeIncomingMode: TransportMode = 'lan-stream';
 
 // Core engines
 const signaling = new SignalingClient(myName, deviceType, currentRoom, clientId);
@@ -176,12 +166,12 @@ const lobbyView = new LobbyView(lobbyPanel, {
     if (armedClipboardSelection) {
       const pending = armedClipboardSelection;
       clearArmedClipboard();
-      sound.playLaunch(themeManager.getTheme());
+      sound.playTransferStart();
       lobbyView.emitBeamToPeer(peerId, lobbyView.getPeerCardElement(peerId));
       sendSelectionToPeer(peerId, pending);
       return;
     }
-    sound.playSelect(themeManager.getTheme());
+    sound.playSelect();
     selectedPeerId = peerId;
     appShell.dataset.sessionOpen = 'true';
     appShell.dataset.mobileView = 'session';
@@ -191,7 +181,7 @@ const lobbyView = new LobbyView(lobbyPanel, {
   },
   onDropFilesOnPeer: (peerId, selection, targetEl) => {
     clearArmedClipboard();
-    sound.playLaunch(themeManager.getTheme());
+    sound.playTransferStart();
     lobbyView.emitBeamToPeer(peerId, targetEl);
     sendSelectionToPeer(peerId, selection);
   },
@@ -199,7 +189,7 @@ const lobbyView = new LobbyView(lobbyPanel, {
   onLeaveRoom: () => switchRoom('lobby'),
   onClickSelf: () => openRenameModal(),
   onClickRelayHub: () => helpDialog.showModal(),
-  onHoverPeer: () => sound.playHoverLock(themeManager.getTheme()),
+  onHoverPeer: () => sound.playHoverLock(),
   onCancelArmedClipboard: () => clearArmedClipboard(),
 });
 
@@ -215,19 +205,26 @@ const sessionView = new SessionView(sessionPanel, {
     rtc.retryPeer(peerId);
   },
   onSendSelection: (peerId, selection, anchorEl) => {
-    sound.playLaunch(themeManager.getTheme());
+    sound.playTransferStart();
     lobbyView.emitBeamToPeer(peerId, anchorEl);
     sendSelectionToPeer(peerId, selection);
   },
   onSendText: (peerId, text) => {
-    sound.playLaunch(themeManager.getTheme());
+    sound.playChatSend();
     lobbyView.emitBeamToPeer(peerId);
     sendTextToPeer(peerId, text);
   },
-  onAcceptTransfer: (transferId) => {
-    void receiver.acceptOffer(transferId);
+  onAcceptTransfer: (transferId, mode) => {
+    const chosenMode = mode ?? (transportMode === 'webrtc' ? 'webrtc' : undefined);
+    if (incomingDialog.open && activeIncomingTransferId === transferId) {
+      void closeTopLayerDialog(incomingDialog);
+    }
+    void receiver.acceptOffer(transferId, chosenMode);
   },
   onRejectTransfer: (transferId) => {
+    if (incomingDialog.open && activeIncomingTransferId === transferId) {
+      void closeTopLayerDialog(incomingDialog);
+    }
     receiver.rejectOffer(transferId);
   },
   onPauseTransfer: (transferId, dir) => {
@@ -246,7 +243,6 @@ const sessionView = new SessionView(sessionPanel, {
     void toast.show('文本已复制到剪贴板', 'success', 2200);
   },
   onTransferCompleted: (peerId, transferId) => {
-    sound.playComplete(themeManager.getTheme());
     lobbyView.emitArrival(peerId, rewardTextByTransfer.get(transferId));
   },
   getPeerTargetElement: (peerId) => lobbyView.getPeerCardElement(peerId),
@@ -288,6 +284,7 @@ function sendTextToPeer(peerId: string, text: string): void {
 
 function handlePeerControl(transport: PeerTransport, msg: ControlMessage): void {
   if (msg.type === 'text') {
+    sound.playChatReceive();
     const list = chatByPeer.get(transport.peerId) ?? [];
     list.push({
       id: msg.id,
@@ -346,8 +343,52 @@ function showNextIncomingModal(): void {
   const offer = pendingOfferQueue.shift()!;
   activeIncomingTransferId = offer.transferId;
   const senderName = peers.find((p) => p.id === offer.peerId)?.name || '局域网设备';
-  const viaLabel = offer.transportMode === 'lan-stream' ? '局域网高速中转（中转服务器内存零落盘）' : '纯 WebRTC 点对点直连';
-  incomingDesc.textContent = `${senderName} 想通过${viaLabel}向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
+  const proposedMode: TransportMode = offer.transportMode === 'lan-stream' ? 'lan-stream' : 'webrtc';
+  incomingDesc.textContent = `${senderName} 想向你发送「${offer.title}」（共 ${formatBytes(offer.totalBytes)}）。`;
+
+  if (proposedMode === 'webrtc') {
+    activeIncomingMode = 'webrtc';
+    incomingModePanel.innerHTML = `
+      <div class="incoming-mode-locked">
+        <span class="incoming-mode-title">🔗 纯 P2P 端到端直连（已锁定）</span>
+        <span class="incoming-mode-sub">发送方选择了纯 WebRTC P2P 直连，文件数据不经过中转服务器。</span>
+      </div>
+    `;
+  } else {
+    activeIncomingMode = transportMode === 'webrtc' ? 'webrtc' : 'lan-stream';
+    const hintText =
+      transportMode === 'webrtc'
+        ? '对方提议「⚡ 高速中转」，已按你当前偏好预选「🔗 纯 P2P」，也可切回高速中转：'
+        : '对方提议「⚡ 高速中转」，你可在同意前确认或改为「🔗 纯 P2P」接收：';
+    incomingModePanel.innerHTML = `
+      <p class="incoming-mode-hint">${hintText}</p>
+      <div class="incoming-mode-options" role="radiogroup" aria-label="选择本次接收通道">
+        <label class="incoming-mode-option">
+          <input type="radio" name="incoming-transport-mode" value="lan-stream" ${activeIncomingMode === 'lan-stream' ? 'checked' : ''} />
+          <span class="incoming-mode-copy">
+            <span class="incoming-mode-title">⚡ 高速中转（推荐）</span>
+            <span class="incoming-mode-sub">经中转服务器 HTTPS 内存零落盘流式转发，吃满 Wi-Fi 带宽</span>
+          </span>
+        </label>
+        <label class="incoming-mode-option">
+          <input type="radio" name="incoming-transport-mode" value="webrtc" ${activeIncomingMode === 'webrtc' ? 'checked' : ''} />
+          <span class="incoming-mode-copy">
+            <span class="incoming-mode-title">🔗 纯 P2P</span>
+            <span class="incoming-mode-sub">改用 WebRTC 端到端直连接收，文件不经过中转服务器</span>
+          </span>
+        </label>
+      </div>
+    `;
+    incomingModePanel
+      .querySelectorAll<HTMLInputElement>('input[name="incoming-transport-mode"]')
+      .forEach((input) => {
+        input.addEventListener('change', () => {
+          if (input.checked) {
+            activeIncomingMode = input.value === 'webrtc' ? 'webrtc' : 'lan-stream';
+          }
+        });
+      });
+  }
 
   selectedPeerId = offer.peerId;
   appShell.dataset.sessionOpen = 'true';
@@ -409,9 +450,18 @@ function openRenameModal(): void {
   renameInput.select();
 }
 
+function hasActiveTransfers(): boolean {
+  return sender.hasActiveJobs() || receiver.hasActiveJobs();
+}
+
 function switchRoom(room: string): void {
   const normalized = room === 'lobby' ? 'lobby' : room.trim().toUpperCase();
   if (!normalized || normalized === currentRoom) return;
+  if (hasActiveTransfers()) {
+    sound.playTransferAbort();
+    void toast.show('⚠️ 当前有文件正在传输中，请等待完成或取消后再切换房间', 'warn', 3200);
+    return;
+  }
   currentRoom = normalized;
   localStorage.setItem(STORAGE_ROOM_KEY, currentRoom);
   clearArmedClipboard();
@@ -456,8 +506,36 @@ function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
       transferPeakSpeeds.set(snap.transferId, snap.speedBps);
     }
   }
+
+  const prevStatus = transferLastStatus.get(snap.transferId);
+  if (prevStatus !== snap.status) {
+    transferLastStatus.set(snap.transferId, snap.status);
+    if (snap.status === 'transferring') {
+      if (prevStatus === 'paused') {
+        sound.playTransferResume();
+      } else if (prevStatus === 'waiting_accept') {
+        sound.playTransferStart();
+      }
+    } else if (snap.status === 'paused' && (prevStatus === 'transferring' || prevStatus === 'waiting_accept')) {
+      sound.playTransferPause();
+    } else if (snap.status === 'cancelled' || snap.status === 'rejected' || snap.status === 'error') {
+      sound.playTransferAbort();
+      transferMilestones.delete(snap.transferId);
+    }
+  }
+
+  if (snap.status === 'transferring' && snap.totalBytes > 0) {
+    const quarter = Math.min(3, Math.floor((snap.bytesTransferred / snap.totalBytes) * 4));
+    const prevQuarter = transferMilestones.get(snap.transferId) ?? 0;
+    if (quarter > prevQuarter && (quarter === 1 || quarter === 2 || quarter === 3)) {
+      transferMilestones.set(snap.transferId, quarter);
+      sound.playTransferMilestone(quarter);
+    }
+  }
+
   if (snap.status === 'completed' && !rewardedTransfers.has(snap.transferId)) {
     rewardedTransfers.add(snap.transferId);
+    transferMilestones.delete(snap.transferId);
     const peak = Math.max(snap.speedBps, transferPeakSpeeds.get(snap.transferId) ?? 0);
     const reward = arcadeStats.recordMissionComplete(snap.totalBytes, peak);
     const snapStats = arcadeStats.getSnapshot();
@@ -465,15 +543,13 @@ function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
     rewardTextByTransfer.set(snap.transferId, rewardLabel);
     lobbyView.setArcadeStats(snapStats);
 
-    if (themeManager.getTheme() === 'arcade') {
-      if (selectedPeerId !== snap.peerId) {
-        sound.playComplete('arcade');
-        lobbyView.emitArrival(snap.peerId, rewardLabel);
-      }
-      if (reward.leveledUp) {
-        sound.playLevelUp();
-        void toast.show(`🎉 升级！Lv.${reward.newLevel} ${snapStats.rankTitle}`, 'success', 3600);
-      }
+    sound.playComplete(reward.grade);
+    if (selectedPeerId !== snap.peerId) {
+      lobbyView.emitArrival(snap.peerId, rewardLabel);
+    }
+    if (reward.leveledUp) {
+      sound.playLevelUp(0.28);
+      void toast.show(`🎉 升级！Lv.${reward.newLevel} ${snapStats.rankTitle}`, 'success', 3600);
     }
   }
   refreshSessionView();
@@ -481,8 +557,15 @@ function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
 
 // Wire transfer listeners
 sender.onUpdate((snap) => handleTransferProgressUpdate(snap));
+sender.onModeNegotiated((info) => {
+  if (info.from !== info.to) {
+    const targetLabel = info.to === 'webrtc' ? '🔗 纯 P2P' : '⚡ 高速中转';
+    void toast.show(`对方已改用「${targetLabel}」接收「${info.title}」`, 'info', 3400);
+  }
+});
 receiver.onUpdate((snap) => handleTransferProgressUpdate(snap));
 receiver.onIncomingOffer((snap) => {
+  sound.playIncomingOffer();
   pendingOfferQueue.push(snap);
   showNextIncomingModal();
 });
@@ -505,7 +588,7 @@ signaling.onEvent((ev) => {
     case 'peer_joined':
       if (ev.peer.id !== selfId && !peers.some((p) => p.id === ev.peer.id)) {
         peers = [...peers, ev.peer];
-        sound.playPeerJoin(themeManager.getTheme());
+        sound.playPeerJoin();
         refreshViews();
       }
       break;
@@ -557,12 +640,11 @@ wireDialogEnhancements(roomDialog);
 wireDialogEnhancements(renameDialog);
 wireDialogEnhancements(authDialog);
 wireDialogEnhancements(helpDialog);
-wireDialogEnhancements(iosInstallDialog);
-wireDialogEnhancements(pwaInstallDialog);
 
 incomingAcceptBtn.addEventListener('click', () => {
   const tid = activeIncomingTransferId;
-  if (tid) void receiver.acceptOffer(tid);
+  const chosenMode = activeIncomingMode;
+  if (tid) void receiver.acceptOffer(tid, chosenMode);
   void closeTopLayerDialog(incomingDialog);
 });
 
@@ -628,11 +710,6 @@ document.getElementById('btn-help')?.addEventListener('click', () => helpDialog.
 document.getElementById('help-dialog-close')?.addEventListener('click', () => void closeTopLayerDialog(helpDialog));
 document.getElementById('help-ok-btn')?.addEventListener('click', () => void closeTopLayerDialog(helpDialog));
 
-document.getElementById('ios-install-close')?.addEventListener('click', () => void closeTopLayerDialog(iosInstallDialog));
-document.getElementById('ios-install-ok')?.addEventListener('click', () => void closeTopLayerDialog(iosInstallDialog));
-document.getElementById('pwa-install-close')?.addEventListener('click', () => void closeTopLayerDialog(pwaInstallDialog));
-document.getElementById('pwa-install-ok')?.addEventListener('click', () => void closeTopLayerDialog(pwaInstallDialog));
-
 document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   authErrorMsg.hidden = true;
@@ -651,17 +728,13 @@ document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
   }
 });
 
-// Theme, Scheme & Sound controls
+// Scheme & Sound controls
 function syncAppearanceControls(): void {
-  const theme = themeManager.getTheme();
   const scheme = themeManager.getScheme();
-  for (const btn of themeButtons) {
-    btn.setAttribute('aria-checked', btn.dataset.themePick === theme ? 'true' : 'false');
-  }
   btnSchemeToggle.innerHTML = renderSchemeIconSvg(scheme);
   btnSchemeToggle.setAttribute('aria-pressed', scheme === 'dark' ? 'true' : 'false');
-  lobbyView.setAppearance(theme, scheme);
-  sessionView.setAppearance(theme, scheme);
+  lobbyView.setAppearance(scheme);
+  sessionView.setAppearance(scheme);
 }
 
 function syncSoundButton(): void {
@@ -680,8 +753,8 @@ function syncTransportModeButton(): void {
   if (iconEl) iconEl.textContent = isLan ? '⚡' : '🔗';
   if (labelEl) labelEl.textContent = isLan ? '高速中转' : '纯 P2P';
   btnTransportMode.title = isLan
-    ? '当前：局域网高速中转（中转服务器 HTTPS 内存零落盘流式管道，吃满 Wi-Fi 带宽）· 点击切换为纯 WebRTC P2P'
-    : '当前：纯 WebRTC P2P（文件不经过中转服务器）· 点击切换为局域网高速中转';
+    ? '当前偏好：局域网高速中转（接收方同意时也可确认或改用纯 P2P）· 点击切换为纯 WebRTC P2P'
+    : '当前偏好：纯 WebRTC P2P（发起直传或接收时自动预选纯 P2P，文件不经过中转服务器）· 点击切换为高速中转';
   lobbyView.setTransportMode(transportMode);
 }
 
@@ -694,7 +767,7 @@ btnTransportMode.addEventListener('click', () => {
   transportMode = transportMode === 'lan-stream' ? 'webrtc' : 'lan-stream';
   localStorage.setItem(STORAGE_TRANSPORT_MODE_KEY, transportMode);
   syncTransportModeButton();
-  sound.playThemeSwitch();
+  sound.playToggle();
   void toast.show(
     transportMode === 'lan-stream'
       ? '已切换为「⚡ 局域网高速中转」（中转服务器内存零落盘满速管道）'
@@ -708,18 +781,9 @@ themeManager.onChange(() => {
   syncAppearanceControls();
 });
 
-for (const btn of themeButtons) {
-  btn.addEventListener('click', () => {
-    const next = btn.dataset.themePick as ThemeStyle | undefined;
-    if (!next) return;
-    themeManager.setTheme(next);
-    sound.playThemeSwitch();
-  });
-}
-
 btnSchemeToggle.addEventListener('click', () => {
   themeManager.toggleScheme();
-  sound.playThemeSwitch();
+  sound.playToggle();
 });
 
 btnSoundToggle.addEventListener('click', () => {
@@ -727,89 +791,9 @@ btnSoundToggle.addEventListener('click', () => {
   syncSoundButton();
 });
 
-// PWA installability (always visible outside standalone mode with smart fallback guidance)
-const isStandalone =
-  window.matchMedia('(display-mode: standalone)').matches ||
-  (navigator as Navigator & { standalone?: boolean }).standalone === true;
-const isIosSafari =
-  /iphone|ipad|ipod/i.test(navigator.userAgent) &&
-  /safari/i.test(navigator.userAgent) &&
-  !/crios|fxios/i.test(navigator.userAgent);
-
-btnInstall.innerHTML = `${renderInstallIconSvg()}<span class="install-btn-label">安装应用</span>`;
-btnInstall.hidden = isStandalone;
-
-window.addEventListener('beforeinstallprompt', (event) => {
-  event.preventDefault();
-  deferredInstallPrompt = event as BeforeInstallPromptEvent;
-  if (!isStandalone) {
-    btnInstall.hidden = false;
-  }
-});
-
-window.addEventListener('appinstalled', () => {
-  deferredInstallPrompt = null;
-  btnInstall.hidden = true;
-  void toast.show('SendAny 已安装到设备桌面', 'success', 3000);
-});
-
-function openSmartInstallDialog(): void {
-  pwaDownloadCaLink.hidden = !serverConfig.hasLocalCa;
-  if (!swReady && serverConfig.tlsEnabled) {
-    pwaInstallStatusDesc.textContent =
-      '当前浏览器尚未信任本地 HTTPS 根证书，浏览器已自动隐藏原生一键安装图标。完成下方一步信任后刷新即可一键安装为桌面应用：';
-    pwaInstallSteps.innerHTML = `
-      <div class="pwa-guide-item">
-        <strong>1. 下载并信任本地根证书</strong>
-        <p class="panel-subtitle">点击下方「下载本地根证书」后，按对应系统设为受信任根证书（Linux Arch 可运行 <code>sudo trust anchor --store ~/.config/sendany/certs/ca-cert.pem</code>）。</p>
-      </div>
-      <div class="pwa-guide-item">
-        <strong>2. 重启浏览器重新打开本页</strong>
-        <p class="panel-subtitle">地址栏安全锁恢复正常后，点击本按钮或浏览器地址栏右侧安装图标即可直接安装到桌面/应用启动器。</p>
-      </div>
-    `;
-  } else {
-    pwaInstallStatusDesc.textContent =
-      '已就绪！如果你的浏览器未弹出自动安装框，可直接通过浏览器菜单将 SendAny 安装为独立应用：';
-    pwaInstallSteps.innerHTML = `
-      <div class="pwa-guide-item">
-        <strong>Chrome / Edge 桌面端</strong>
-        <p class="panel-subtitle">点击地址栏右侧的「安装」图标，或点击右上角菜单「投放、保存和分享 → 安装 SendAny」。</p>
-      </div>
-      <div class="pwa-guide-item">
-        <strong>Android / 移动浏览器</strong>
-        <p class="panel-subtitle">点击浏览器右上角菜单，选择「添加到主屏幕 / 安装应用」。</p>
-      </div>
-    `;
-  }
-  pwaInstallDialog.showModal();
-}
-
-btnInstall.addEventListener('click', async () => {
-  if (deferredInstallPrompt) {
-    await deferredInstallPrompt.prompt();
-    const res = await deferredInstallPrompt.userChoice;
-    if (res.outcome === 'accepted') {
-      btnInstall.hidden = true;
-    }
-    deferredInstallPrompt = null;
-  } else if (isIosSafari) {
-    iosInstallDialog.showModal();
-  } else {
-    openSmartInstallDialog();
-  }
-});
-
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then(() => {
-        swReady = true;
-      })
-      .catch(() => {
-        swReady = false;
-      });
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
 
@@ -834,7 +818,7 @@ window.addEventListener('paste', (event) => {
   if (hoveredPeerId) {
     clearArmedClipboard();
     const peerName = peers.find((p) => p.id === hoveredPeerId)?.name || '对方设备';
-    sound.playLaunch(themeManager.getTheme());
+    sound.playTransferStart();
     lobbyView.emitBeamToPeer(hoveredPeerId, lobbyView.getPeerCardElement(hoveredPeerId));
     sendSelectionToPeer(hoveredPeerId, selection);
     void toast.show(`已将 ${label} 发往 ${peerName}`, 'success', 2600);
@@ -852,7 +836,7 @@ window.addEventListener('paste', (event) => {
   if (peers.length === 1) {
     const onlyPeer = peers[0];
     clearArmedClipboard();
-    sound.playLaunch(themeManager.getTheme());
+    sound.playTransferStart();
     lobbyView.emitBeamToPeer(onlyPeer.id, lobbyView.getPeerCardElement(onlyPeer.id));
     sendSelectionToPeer(onlyPeer.id, selection);
     void toast.show(`已将 ${label} 发往 ${onlyPeer.name}`, 'success', 2600);
@@ -863,7 +847,7 @@ window.addEventListener('paste', (event) => {
   if (peers.length > 1) {
     armedClipboardSelection = selection;
     lobbyView.setArmedClipboard(selection);
-    sound.playSelect(themeManager.getTheme());
+    sound.playSelect();
     return;
   }
 
@@ -873,6 +857,27 @@ window.addEventListener('paste', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && armedClipboardSelection) {
     clearArmedClipboard();
+  }
+  const isRefreshKey =
+    event.key === 'F5' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'r');
+  if (isRefreshKey && hasActiveTransfers()) {
+    event.preventDefault();
+    sound.playTransferAbort();
+    void toast.show('⚠️ 文件传输进行中，已阻止刷新页面；如需离开请先取消传输', 'warn', 3200);
+  }
+});
+
+window.addEventListener('beforeunload', (event) => {
+  if (!hasActiveTransfers()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+document.querySelector('.brand-mark')?.addEventListener('click', (event) => {
+  if (hasActiveTransfers()) {
+    event.preventDefault();
+    sound.playTransferAbort();
+    void toast.show('⚠️ 文件传输进行中，已阻止离开页面；如需离开请先取消传输', 'warn', 3200);
   }
 });
 
@@ -899,9 +904,6 @@ async function bootstrap(): Promise<void> {
 }
 
 window.addEventListener('pagehide', () => {
-  signaling.disconnect();
-});
-window.addEventListener('beforeunload', () => {
   signaling.disconnect();
 });
 window.addEventListener('pageshow', (event) => {

@@ -11,6 +11,7 @@ import {
   formatBytes,
   formatDuration,
   type TransferProgressSnapshot,
+  type TransportMode,
 } from '../transfer/protocol';
 import { triggerBrowserDownload } from '../transfer/receiver';
 import {
@@ -25,7 +26,7 @@ import {
   renderWingedParcelSvg,
 } from './icons';
 import { escapeHtml } from './lobby';
-import type { ColorScheme, ThemeStyle } from './theme';
+import type { ColorScheme } from './theme';
 import { ThroughputWaveform } from './waveform';
 
 export interface ChatMessageItem {
@@ -42,7 +43,7 @@ export interface SessionCallbacks {
   onRetryConnect: (peerId: string) => void;
   onSendSelection: (peerId: string, selection: CollectedSelection, anchorEl: HTMLElement | null) => void;
   onSendText: (peerId: string, text: string) => void;
-  onAcceptTransfer: (transferId: string) => void;
+  onAcceptTransfer: (transferId: string, mode?: TransportMode) => void;
   onRejectTransfer: (transferId: string) => void;
   onPauseTransfer: (transferId: string, direction: 'send' | 'receive') => void;
   onResumeTransfer: (transferId: string, direction: 'send' | 'receive') => void;
@@ -91,8 +92,8 @@ export class SessionView {
     this.renderPendingAttachments();
   }
 
-  setAppearance(theme: ThemeStyle, scheme: ColorScheme): void {
-    this.waveform.setAppearance(theme, scheme);
+  setAppearance(scheme: ColorScheme): void {
+    this.waveform.setAppearance(scheme);
     this.updateTelemetryBar();
   }
 
@@ -156,7 +157,7 @@ export class SessionView {
         <header class="session-header">
           <div class="session-peer-meta">
             <button type="button" class="btn btn-soft btn-icon mobile-back-btn" id="mobile-back-btn" aria-label="收起会话面板并返回空间画布" title="收起会话">←</button>
-            <span class="session-peer-avatar" style="background-color:${palette.bg};">
+            <span class="session-peer-avatar" style="background-color:${palette.bg};" title="${escapeHtml(DEVICE_TYPE_LABELS[peer.deviceType] || '设备')}">
               ${renderDeviceMascotSvg(peer.deviceType, peer.id)}
             </span>
             <div class="session-peer-titles">
@@ -198,7 +199,7 @@ export class SessionView {
               id="chat-input"
               class="chat-textarea"
               rows="1"
-              placeholder="输入消息，或 Ctrl+V 粘贴图片/文件（Enter 发送）"
+              placeholder="输入消息，或粘贴图片/文件（Enter 发送）"
             ></textarea>
             <button type="submit" class="btn btn-primary" id="chat-send-btn">发送</button>
           </form>
@@ -421,8 +422,11 @@ export class SessionView {
               ? '直连失败'
               : '准备连接';
 
-    statusEl.title = state === 'connected' ? 'DTLS 端到端加密信令通道已就绪' : '';
-    statusEl.innerHTML = `<span class="status-dot" data-state="${state}" aria-hidden="true"></span><span>${escapeHtml(typeLabel)} · ${label}</span>`;
+    statusEl.title =
+      state === 'connected'
+        ? `${typeLabel} · DTLS 端到端加密信令通道已就绪`
+        : `${typeLabel} · ${label}`;
+    statusEl.innerHTML = `<span class="status-dot" data-state="${state}" aria-hidden="true"></span><span class="peer-status-text">${escapeHtml(label)}</span>`;
 
     if (diagEl) {
       if (state === 'failed' && this.rtcSnapshot?.diagnostic) {
@@ -466,7 +470,7 @@ export class SessionView {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const statusText = this.formatTransferStatusText(t);
-        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
+        const modeTag = this.formatTransferModeTag(t);
         const metaEl = row.querySelector<HTMLElement>('.transfer-meta');
         if (metaEl) {
           metaEl.textContent = `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
@@ -489,13 +493,14 @@ export class SessionView {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const dirText = t.direction === 'send' ? '发送' : '接收';
-        const modeTag = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
+        const modeTag = this.formatTransferModeTag(t);
         const statusText = this.formatTransferStatusText(t);
 
         let buttons = '';
         if (t.status === 'waiting_accept' && t.direction === 'receive') {
           buttons = `
             <button type="button" class="btn btn-primary" data-tact="accept" data-tid="${escapeHtml(t.transferId)}">同意并保存</button>
+            ${t.transportMode === 'lan-stream' ? `<button type="button" class="btn btn-soft" data-tact="accept-webrtc" data-tid="${escapeHtml(t.transferId)}">改用纯 P2P</button>` : ''}
             <button type="button" class="btn btn-danger-soft" data-tact="reject" data-tid="${escapeHtml(t.transferId)}">拒绝</button>
           `;
         } else if (t.status === 'transferring') {
@@ -575,6 +580,7 @@ export class SessionView {
         const dir = btn.dataset.dir as 'send' | 'receive' | undefined;
         if (!tid) return;
         if (act === 'accept') this.callbacks.onAcceptTransfer(tid);
+        else if (act === 'accept-webrtc') this.callbacks.onAcceptTransfer(tid, 'webrtc');
         else if (act === 'reject') this.callbacks.onRejectTransfer(tid);
         else if (act === 'pause' && dir) this.callbacks.onPauseTransfer(tid, dir);
         else if (act === 'resume' && dir) this.callbacks.onResumeTransfer(tid, dir);
@@ -593,6 +599,11 @@ export class SessionView {
         }
       });
     });
+  }
+
+  private formatTransferModeTag(t: TransferProgressSnapshot): string {
+    const base = t.transportMode === 'lan-stream' ? '⚡ 高速中转' : '🔗 纯 P2P';
+    return t.status === 'waiting_accept' ? `提议 ${base}` : base;
   }
 
   private formatTransferStatusText(t: TransferProgressSnapshot): string {

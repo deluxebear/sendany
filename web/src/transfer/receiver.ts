@@ -188,14 +188,36 @@ export class TransferReceiver {
     return list;
   }
 
+  hasActiveJobs(): boolean {
+    for (const job of this.jobs.values()) {
+      if (
+        job.status === 'waiting_accept' ||
+        job.status === 'transferring' ||
+        job.status === 'paused' ||
+        job.status === 'verifying'
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   getJob(transferId: string): TransferProgressSnapshot | undefined {
     const job = this.jobs.get(transferId);
     return job ? this.snapshot(job) : undefined;
   }
 
-  async acceptOffer(transferId: string): Promise<void> {
+  async acceptOffer(transferId: string, overrideMode?: TransportMode): Promise<void> {
     const job = this.jobs.get(transferId);
     if (!job || job.status !== 'waiting_accept') return;
+
+    // Privacy invariant: receiver can downgrade 'lan-stream' -> 'webrtc',
+    // but can never force a sender-requested 'webrtc' transfer onto relay.
+    if (overrideMode === 'webrtc') {
+      job.transportMode = 'webrtc';
+    } else if (overrideMode === 'lan-stream' && job.transportMode === 'lan-stream') {
+      job.transportMode = 'lan-stream';
+    }
 
     const w = window as unknown as {
       showSaveFilePicker?: (opts: Record<string, unknown>) => Promise<FileSystemFileHandleLike>;

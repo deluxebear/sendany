@@ -129,8 +129,7 @@
   min-width: 0;
 }
 
-.mode-switch,
-.theme-switch {
+.mode-switch {
   display: inline-flex;
   align-items: center;
   height: 2.15rem;
@@ -141,8 +140,7 @@
   flex-shrink: 0;
 }
 
-.mode-tab,
-.theme-chip {
+.mode-tab {
   height: 100%;
   display: inline-flex;
   align-items: center;
@@ -155,27 +153,10 @@
   transition: background-color 160ms ease-out, color 160ms ease-out, box-shadow 160ms ease-out;
 }
 
-.mode-tab[aria-selected='true'],
-.theme-chip[aria-checked='true'] {
+.mode-tab[aria-selected='true'] {
   background-color: var(--bg-surface-solid);
   color: var(--ink-primary);
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.1);
-}
-
-:root[data-theme='tactile'] .theme-chip[aria-checked='true'] {
-  background-color: var(--accent-strong);
-  color: var(--ink-on-accent);
-}
-
-:root[data-theme='radar'] .theme-chip[aria-checked='true'] {
-  color: var(--accent-vivid);
-  border: 1px solid var(--accent-border);
-}
-
-:root[data-theme='arcade'] .theme-chip[aria-checked='true'] {
-  background-color: var(--accent-strong);
-  color: var(--ink-on-accent);
-  box-shadow: 0 2px 0 rgb(0 0 0 / 0.35);
 }
 
 .topbar-actions {
@@ -271,7 +252,7 @@
 }
 
 .app-shell[data-session-open='true'] .workspace {
-  grid-template-columns: minmax(0, 1fr) clamp(24rem, 36vw, 31rem);
+  grid-template-columns: minmax(0, 1fr) clamp(25.5rem, 37vw, 33rem);
   gap: 1rem;
 }
 
@@ -297,34 +278,6 @@
   background: var(--bg-surface);
   backdrop-filter: blur(10px);
   flex-shrink: 0;
-}
-
-.stage-hud-titles {
-  min-width: 0;
-}
-
-.stage-mode-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.24rem 0.65rem;
-  border-radius: var(--radius-pill);
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.stage-mode-badge[data-mode='lan-stream'] {
-  background: var(--mint-tint);
-  color: var(--mint);
-  border: 1px solid var(--mint-border);
-}
-
-.stage-mode-badge[data-mode='webrtc'] {
-  background: var(--bg-soft);
-  color: var(--ink-muted);
-  border: 1px solid var(--border-subtle);
 }
 
 /* Gamified Arcade Mission HUD */
@@ -610,51 +563,13 @@
   white-space: nowrap;
 }
 
-.stage-canvas,
-.patch-cable-layer {
+.stage-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-
-.stage-canvas {
   z-index: 1;
-}
-
-.patch-cable-layer {
-  z-index: 2;
-}
-
-.patch-cable-shadow {
-  fill: none;
-  stroke: rgb(0 0 0 / 0.16);
-  stroke-width: 6;
-  stroke-linecap: round;
-  transform: translateY(3px);
-}
-
-.patch-cable {
-  fill: none;
-  stroke: var(--border-strong);
-  stroke-width: 3.2;
-  stroke-linecap: round;
-  transition: stroke 180ms ease-out;
-}
-
-.patch-cable.is-selected {
-  stroke: var(--accent-vivid);
-}
-
-.patch-cable.is-linked {
-  stroke: var(--mint);
-}
-
-.patch-cable.is-active {
-  stroke: var(--accent-vivid);
-  stroke-dasharray: 10 8;
-  animation: cable-pulse 0.8s linear infinite;
 }
 
 /* Spatial Nodes Layer */
@@ -757,52 +672,6 @@
   box-shadow: 0 0 0 4px var(--accent-border), var(--node-shadow);
 }
 
-/* Tactile Industrial Card Hardware Detailing */
-.patch-jack {
-  display: none;
-}
-
-:root[data-theme='tactile'] .patch-jack {
-  display: block;
-  position: absolute;
-  bottom: -0.42rem;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0.85rem;
-  height: 0.85rem;
-  border-radius: 50%;
-  background: var(--bg-canvas);
-  border: 2.5px solid var(--border-strong);
-}
-
-:root[data-theme='tactile'] .peer-card[aria-pressed='true'] .patch-jack {
-  border-color: var(--accent-vivid);
-  background: var(--accent-vivid);
-}
-
-/* Radar Target-Lock Corner Reticles */
-.reticle-corners {
-  display: none;
-}
-
-:root[data-theme='radar'] .peer-card:hover .reticle-corners,
-:root[data-theme='radar'] .peer-card[aria-pressed='true'] .reticle-corners,
-:root[data-theme='radar'] .peer-card.is-drop-target .reticle-corners {
-  display: block;
-  position: absolute;
-  inset: -5px;
-  pointer-events: none;
-  background:
-    linear-gradient(to right, var(--accent-vivid) 2px, transparent 2px) 0 0 / 12px 12px no-repeat,
-    linear-gradient(to bottom, var(--accent-vivid) 2px, transparent 2px) 0 0 / 12px 12px no-repeat,
-    linear-gradient(to left, var(--accent-vivid) 2px, transparent 2px) 100% 0 / 12px 12px no-repeat,
-    linear-gradient(to bottom, var(--accent-vivid) 2px, transparent 2px) 100% 0 / 12px 12px no-repeat,
-    linear-gradient(to right, var(--accent-vivid) 2px, transparent 2px) 0 100% / 12px 12px no-repeat,
-    linear-gradient(to top, var(--accent-vivid) 2px, transparent 2px) 0 100% / 12px 12px no-repeat,
-    linear-gradient(to left, var(--accent-vivid) 2px, transparent 2px) 100% 100% / 12px 12px no-repeat,
-    linear-gradient(to top, var(--accent-vivid) 2px, transparent 2px) 100% 100% / 12px 12px no-repeat;
-}
-
 /* Avatar + SVG Orbital Progress Halo */
 .peer-avatar-wrap {
   position: relative;
@@ -844,10 +713,6 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-}
-
-:root[data-theme='tactile'] .peer-avatar {
-  border-radius: 8px;
 }
 
 .peer-name {
@@ -976,33 +841,6 @@
 .relay-hub-node[data-active='true'] {
   border-color: var(--mint);
   box-shadow: 0 0 0 3px var(--mint-tint), var(--node-shadow);
-}
-
-:root[data-theme='tactile'] .relay-hub-node {
-  border-radius: 6px;
-}
-
-.patch-jack-top,
-.patch-jack-bottom {
-  display: none;
-}
-
-:root[data-theme='tactile'] .relay-hub-node .patch-jack-top {
-  display: block;
-  top: -0.42rem;
-  bottom: auto;
-}
-
-:root[data-theme='tactile'] .relay-hub-node .patch-jack-bottom {
-  display: block;
-  bottom: -0.42rem;
-  top: auto;
-}
-
-:root[data-theme='tactile'] .relay-hub-node[data-active='true'] .patch-jack-top,
-:root[data-theme='tactile'] .relay-hub-node[data-active='true'] .patch-jack-bottom {
-  border-color: var(--mint);
-  background: var(--mint);
 }
 
 .relay-hub-icon {
@@ -1200,10 +1038,17 @@
 }
 
 .session-peer-titles .peer-status-line {
+  display: flex;
+  align-items: center;
   max-width: 100%;
-  white-space: nowrap;
+  min-width: 0;
+}
+
+.session-peer-titles .peer-status-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-peer-name {
@@ -1221,6 +1066,10 @@
   align-items: center;
   gap: 0.45rem;
   flex-shrink: 0;
+}
+
+.session-actions .btn {
+  padding: 0 0.85rem;
 }
 
 .mobile-back-btn {
@@ -1600,16 +1449,22 @@
 
 .chat-textarea {
   flex: 1;
-  min-height: 2.55rem;
+  min-height: 2.6rem;
   max-height: 7.5rem;
   resize: none;
-  padding: 0.5rem 0.85rem;
+  padding: 0.52rem 0.85rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-size: var(--text-body);
-  line-height: 1.4;
+  line-height: 1.45;
+}
+
+.chat-textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-textarea:focus {
@@ -1636,13 +1491,6 @@
   width: 11.5rem;
   height: 11.5rem;
   display: block;
-}
-
-/* Tablet / Compact Desktop (< 1160px) */
-@media (max-width: 1160px) and (min-width: 900px) {
-  .install-btn-label {
-    display: none;
-  }
 }
 
 /* Mobile Responsive Layout (< 900px) */
@@ -1705,26 +1553,20 @@
     gap: 0.25rem;
   }
 
-  .install-btn-label {
-    display: none;
-  }
-
   .topbar-center {
     order: 3;
     width: 100%;
-    justify-content: space-between;
+    justify-content: center;
     gap: 0.4rem;
   }
 
-  .mode-switch,
-  .theme-switch {
+  .mode-switch {
     height: 2rem;
   }
 
-  .mode-tab,
-  .theme-chip {
-    padding: 0 0.44rem;
-    font-size: 0.74rem;
+  .mode-tab {
+    padding: 0 0.72rem;
+    font-size: 0.78rem;
   }
 
   .stage-hud-bar {
