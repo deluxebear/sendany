@@ -170,6 +170,8 @@ export interface TransferProgressSnapshot {
   downloadFile?: File;
   downloadFilename?: string;
   previewUrl?: string;
+  completedAt?: number;
+  isHistory?: boolean;
   cleanupHandle?: () => Promise<void>;
 }
 

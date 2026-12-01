@@ -28,6 +28,7 @@ interface ManagedPeer {
   candidateTypes: Set<string>;
   diagnostic?: string;
   connectTimeoutTimer: number | null;
+  iceRestartTimer: number | null;
   transport: PeerTransport;
 }
 
@@ -90,9 +91,7 @@ export class RtcManager {
   closePeer(peerId: string): void {
     const entry = this.peers.get(peerId);
     if (!entry) return;
-    if (entry.connectTimeoutTimer !== null) {
-      clearTimeout(entry.connectTimeoutTimer);
-    }
+    this.clearConnectTimers(entry);
     try {
       entry.controlChannel?.close();
       for (const ch of entry.fileChannels) {
@@ -187,6 +186,7 @@ export class RtcManager {
       state: 'connecting',
       candidateTypes: new Set(),
       connectTimeoutTimer: null,
+      iceRestartTimer: null,
       transport: {
         peerId,
         sendControl: (msg: ControlMessage) => {
@@ -224,6 +224,21 @@ export class RtcManager {
         this.emitState(entry);
       }
     }, 12_000);
+
+    entry.iceRestartTimer = window.setTimeout(() => {
+      entry.iceRestartTimer = null;
+      if (
+        entry.state === 'connecting' &&
+        pc.signalingState === 'stable' &&
+        !this.areChannelsOpen(entry)
+      ) {
+        try {
+          pc.restartIce();
+        } catch {
+          // ignore if closed
+        }
+      }
+    }, entry.polite ? 6_000 : 3_000);
 
     pc.onnegotiationneeded = async () => {
       try {
@@ -271,10 +286,7 @@ export class RtcManager {
     pc.onconnectionstatechange = () => {
       switch (pc.connectionState) {
         case 'connected':
-          if (entry.connectTimeoutTimer !== null) {
-            clearTimeout(entry.connectTimeoutTimer);
-            entry.connectTimeoutTimer = null;
-          }
+          this.clearConnectTimers(entry);
           entry.diagnostic = undefined;
           if (this.areChannelsOpen(entry)) {
             entry.state = 'connected';
@@ -282,10 +294,7 @@ export class RtcManager {
           }
           break;
         case 'failed':
-          if (entry.connectTimeoutTimer !== null) {
-            clearTimeout(entry.connectTimeoutTimer);
-            entry.connectTimeoutTimer = null;
-          }
+          this.clearConnectTimers(entry);
           entry.state = 'failed';
           entry.diagnostic = this.buildDiagnostic(entry);
           this.handlers.onPeerDisconnected(peerId);
@@ -359,10 +368,7 @@ export class RtcManager {
   private bindChannelLifecycle(entry: ManagedPeer, channel: RTCDataChannel): void {
     channel.onopen = () => {
       if (this.areChannelsOpen(entry)) {
-        if (entry.connectTimeoutTimer !== null) {
-          clearTimeout(entry.connectTimeoutTimer);
-          entry.connectTimeoutTimer = null;
-        }
+        this.clearConnectTimers(entry);
         entry.state = 'connected';
         entry.diagnostic = undefined;
         this.emitState(entry);
@@ -377,6 +383,17 @@ export class RtcManager {
         this.emitState(entry);
       }
     };
+  }
+
+  private clearConnectTimers(entry: ManagedPeer): void {
+    if (entry.connectTimeoutTimer !== null) {
+      clearTimeout(entry.connectTimeoutTimer);
+      entry.connectTimeoutTimer = null;
+    }
+    if (entry.iceRestartTimer !== null) {
+      clearTimeout(entry.iceRestartTimer);
+      entry.iceRestartTimer = null;
+    }
   }
 
   private areChannelsOpen(entry: ManagedPeer): boolean {

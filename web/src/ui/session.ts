@@ -9,7 +9,6 @@ import {
 } from '../transfer/folder-reader';
 import {
   formatBytes,
-  formatDuration,
   type TransferProgressSnapshot,
   type TransportMode,
 } from '../transfer/protocol';
@@ -475,7 +474,7 @@ export class SessionView {
     const structureSig = this.transfers
       .map(
         (t) =>
-          `${t.transferId}:${t.status}:${t.direction}:${t.transportMode ?? 'webrtc'}:${t.canPause !== false ? 1 : 0}:${Boolean(t.downloadFile)}:${Boolean(t.cleanupHandle)}:${Boolean(t.previewUrl)}`,
+          `${t.transferId}:${t.status}:${t.direction}:${t.transportMode ?? 'webrtc'}:${t.canPause !== false ? 1 : 0}:${Boolean(t.downloadFile)}:${Boolean(t.previewUrl)}:${Boolean(t.isHistory)}`,
       )
       .join('|');
 
@@ -486,11 +485,9 @@ export class SessionView {
         if (!row) continue;
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
-        const statusText = this.formatTransferStatusText(t);
-        const modeTag = this.formatTransferModeTag(t);
         const metaEl = row.querySelector<HTMLElement>('.transfer-meta');
         if (metaEl) {
-          metaEl.textContent = `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
+          metaEl.textContent = this.formatTransferMetaLine(t, pct);
         }
         const trackEl = row.querySelector<HTMLElement>('.progress-track');
         if (trackEl) {
@@ -510,8 +507,12 @@ export class SessionView {
         const pct =
           t.totalBytes > 0 ? Math.min(100, Math.round((t.bytesTransferred / t.totalBytes) * 100)) : 100;
         const dirText = t.direction === 'send' ? '发送' : '接收';
-        const modeTag = this.formatTransferModeTag(t);
-        const statusText = this.formatTransferStatusText(t);
+        const metaLine = this.formatTransferMetaLine(t, pct);
+        const showProgressBar =
+          t.status === 'waiting_accept' ||
+          t.status === 'transferring' ||
+          t.status === 'paused' ||
+          t.status === 'verifying';
 
         let buttons = '';
         if (t.status === 'waiting_accept' && t.direction === 'receive') {
@@ -539,10 +540,8 @@ export class SessionView {
             <button type="button" class="btn btn-danger-soft" data-tact="cancel" data-tid="${escapeHtml(t.transferId)}" data-dir="${t.direction}">撤回</button>
           `;
         } else if (t.status === 'completed' && t.direction === 'receive' && t.downloadFile) {
-          const dlLabel = t.isFolder || t.files.length > 1 ? '下载 ZIP' : '下载文件';
           buttons = `
-            <button type="button" class="btn btn-primary" data-tact="save-again" data-tid="${escapeHtml(t.transferId)}">${dlLabel}</button>
-            ${t.cleanupHandle ? `<button type="button" class="btn btn-ghost" data-tact="cleanup" data-tid="${escapeHtml(t.transferId)}">清理缓存</button>` : ''}
+            <button type="button" class="btn btn-ghost btn-icon transfer-redownload-btn" data-tact="save-again" data-tid="${escapeHtml(t.transferId)}" title="重新导出保存到本地" aria-label="重新导出保存">↓</button>
           `;
         }
 
@@ -581,6 +580,12 @@ export class SessionView {
               </span>
             </div>`;
 
+        const progressHtml = showProgressBar
+          ? `<div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+              <div class="progress-fill" style="width:${pct}%">${courierHtml}</div>
+            </div>`
+          : '';
+
         return `
           <article class="transfer-row" data-tid="${escapeHtml(t.transferId)}" data-status="${t.status}">
             <div class="transfer-row-top">
@@ -590,22 +595,18 @@ export class SessionView {
                   ${verifiedBadge}
                   <span>${dirText}：${escapeHtml(t.title)}</span>
                 </div>
-                <div class="transfer-meta tabular">
-                  ${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${escapeHtml(statusText)}
-                </div>
+                <div class="transfer-meta tabular">${escapeHtml(metaLine)}</div>
               </div>
               <div class="transfer-controls">${buttons}</div>
             </div>
-            <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
-              <div class="progress-fill" style="width:${pct}%">${courierHtml}</div>
-            </div>
+            ${progressHtml}
           </article>
         `;
       })
       .join('');
 
     for (const t of this.transfers) {
-      if (t.status === 'completed' && !this.celebratedIds.has(t.transferId)) {
+      if (t.status === 'completed' && !t.isHistory && !this.celebratedIds.has(t.transferId)) {
         this.celebratedIds.add(t.transferId);
         const row = listEl.querySelector<HTMLElement>(`.transfer-row[data-tid="${CSS.escape(t.transferId)}"]`);
         if (row) {
@@ -635,12 +636,6 @@ export class SessionView {
           if (item?.downloadFile) {
             triggerBrowserDownload(item.downloadFile, item.downloadFilename || 'download');
           }
-        } else if (act === 'cleanup') {
-          const item = this.transfers.find((x) => x.transferId === tid);
-          void item?.cleanupHandle?.().then(() => {
-            btn.disabled = true;
-            btn.textContent = '已清理';
-          });
         }
       });
     });
@@ -661,13 +656,28 @@ export class SessionView {
     return t.status === 'waiting_accept' ? `提议 ${base}` : base;
   }
 
+  private formatTransferMetaLine(t: TransferProgressSnapshot, pct: number): string {
+    const modeTag = this.formatTransferModeTag(t);
+    if (t.status === 'transferring') {
+      return `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%)`;
+    }
+    const statusText = this.formatTransferStatusText(t);
+    if (t.status === 'completed') {
+      const timeSuffix = t.completedAt
+        ? ` · ${new Date(t.completedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+        : '';
+      return `${modeTag} · ${formatBytes(t.totalBytes)} · ${statusText}${timeSuffix}`;
+    }
+    return `${modeTag} · ${formatBytes(t.bytesTransferred)} / ${formatBytes(t.totalBytes)} (${pct}%) · ${statusText}`;
+  }
+
   private formatTransferStatusText(t: TransferProgressSnapshot): string {
     return t.status === 'waiting_accept'
       ? t.direction === 'send'
         ? '等待对方同意接收'
         : '等待你点击同意保存'
       : t.status === 'transferring'
-        ? `${formatBytes(t.speedBps)}/s · 剩余 ${formatDuration(t.etaSeconds)}`
+        ? '正在传输'
         : t.status === 'paused'
           ? '已暂停，可随时恢复'
           : t.status === 'verifying'
@@ -687,8 +697,9 @@ export class SessionView {
     const feedEl = this.container.querySelector<HTMLElement>('#chat-feed');
     if (!feedEl) return;
 
+    const completedCount = this.transfers.filter((t) => t.status === 'completed').length;
     const lastMsg = this.messages[this.messages.length - 1];
-    const chatSig = `${this.messages.length}:${lastMsg?.id ?? ''}:${this.transfers.length > 0 ? 1 : 0}`;
+    const chatSig = `${this.messages.length}:${lastMsg?.id ?? ''}:c${completedCount}:t${this.transfers.length > 0 ? 1 : 0}`;
     if (chatSig === this.lastChatRenderSig) {
       return;
     }
@@ -703,10 +714,13 @@ export class SessionView {
       return;
     }
 
+    const summaryParts: string[] = [];
+    if (this.messages.length > 0) summaryParts.push(`${this.messages.length} 条消息`);
+    if (completedCount > 0) summaryParts.push(`${completedCount} 次文件传输`);
     const historyHeaderHtml =
-      this.messages.length > 0
+      summaryParts.length > 0
         ? `<div class="chat-history-bar">
-            <span>已本地保存 ${this.messages.length} 条消息</span>
+            <span>已本地保存 ${summaryParts.join(' · ')}</span>
             <button type="button" class="chat-clear-btn" id="btn-clear-chat">清空记录</button>
           </div>`
         : '';

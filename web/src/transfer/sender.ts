@@ -57,6 +57,7 @@ interface OutgoingTransferJob {
   speedMeter: SlidingSpeedMeter;
   telemetryTimer: number | null;
   previewUrl?: string;
+  completedAt?: number;
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
@@ -411,6 +412,7 @@ export class TransferSender {
         job.wakeSignal?.();
         if (job.verifiedCount >= job.items.length) {
           job.status = 'completed';
+          job.completedAt = Date.now();
           job.displayedBytes = job.totalBytes;
           job.speedBps = 0;
           job.etaSeconds = 0;
@@ -918,6 +920,7 @@ export class TransferSender {
       verifiedCount: job.verifiedCount,
       errorMessage: job.errorMessage,
       previewUrl: job.previewUrl,
+      completedAt: job.completedAt,
     };
   }
 

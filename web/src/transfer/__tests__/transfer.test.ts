@@ -6,11 +6,14 @@ import { join } from 'node:path';
 import { ArcadeStatsManager, getSpeedGrade } from '../../ui/arcade-stats';
 import {
   clearChatHistory,
+  clearTransferHistory,
   getPeerStorageKey,
   loadChatDraft,
   loadChatHistory,
+  loadTransferHistory,
   saveChatDraft,
   saveChatHistory,
+  upsertTransferHistory,
 } from '../../ui/chat-storage';
 import { classifyFileType, isImageFile, renderFileTypeIconSvg } from '../../ui/icons';
 import { IncrementalSha256, finalizeBlockTreeHash, sha256Block } from '../sha256';
@@ -309,6 +312,38 @@ describe('File type classification & local chat persistence', () => {
 
     clearChatHistory(key);
     expect(loadChatHistory(key, 'ws-new')).toEqual([]);
+
+    upsertTransferHistory(key, {
+      transferId: 't1',
+      direction: 'receive',
+      title: 'photo.png',
+      totalBytes: 4096,
+      isFolder: false,
+      fileCount: 1,
+      firstFileName: 'photo.png',
+      firstFileMime: 'image/png',
+      transportMode: 'lan-stream',
+      completedAt: 1000,
+    });
+    upsertTransferHistory(key, {
+      transferId: 't1',
+      direction: 'receive',
+      title: 'photo.png',
+      totalBytes: 4096,
+      isFolder: false,
+      fileCount: 1,
+      firstFileName: 'photo.png',
+      firstFileMime: 'image/png',
+      transportMode: 'lan-stream',
+      completedAt: 1000,
+      thumbDataUrl: 'data:image/jpeg;base64,AAA',
+    });
+    const hist = loadTransferHistory(key);
+    expect(hist).toHaveLength(1);
+    expect(hist[0].thumbDataUrl).toBe('data:image/jpeg;base64,AAA');
+
+    clearTransferHistory(key);
+    expect(loadTransferHistory(key)).toEqual([]);
     vi.unstubAllGlobals();
   });
 });

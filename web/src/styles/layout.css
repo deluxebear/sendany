@@ -1200,8 +1200,18 @@
 }
 
 .transfer-row[data-status='completed'] {
+  padding: 0.6rem 0.85rem;
   background-color: var(--mint-tint);
   border-color: var(--mint-border);
+}
+
+.transfer-redownload-btn {
+  width: 1.95rem;
+  height: 1.95rem;
+  min-width: 1.95rem;
+  min-height: 1.95rem;
+  padding: 0;
+  font-weight: 800;
 }
 
 .transfer-row[data-status='error'] {

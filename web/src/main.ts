@@ -27,11 +27,16 @@ import { renderQrSvg } from './ui/qr';
 import { SessionView, type ChatMessageItem } from './ui/session';
 import {
   clearChatHistory,
+  clearTransferHistory,
+  createCompactImageThumbnail,
   getPeerStorageKey,
   loadChatDraft,
   loadChatHistory,
+  loadTransferHistory,
   saveChatDraft,
   saveChatHistory,
+  upsertTransferHistory,
+  type StoredTransferRecord,
 } from './ui/chat-storage';
 import { ArcadeStatsManager } from './ui/arcade-stats';
 import { SoundEngine } from './ui/sound';
@@ -128,6 +133,8 @@ let transportMode: TransportMode = savedTransportMode === 'webrtc' ? 'webrtc' : 
 let autoAccept = localStorage.getItem(STORAGE_AUTO_ACCEPT_KEY) === 'true';
 const rtcSnapshots = new Map<string, PeerConnectionSnapshot>();
 const chatByPeerKey = new Map<string, ChatMessageItem[]>();
+const transferHistoryByPeerKey = new Map<string, StoredTransferRecord[]>();
+const dismissedTransferIds = new Set<string>();
 const pendingOfferQueue: TransferProgressSnapshot[] = [];
 let activeIncomingTransferId: string | null = null;
 let activeIncomingMode: TransportMode = 'lan-stream';
@@ -149,6 +156,47 @@ function getChatMessagesForPeer(peer: PeerInfo): ChatMessageItem[] {
     }
   }
   return list;
+}
+
+function getTransferHistoryForPeer(peer: PeerInfo): StoredTransferRecord[] {
+  const key = getPeerStorageKey(peer);
+  let list = transferHistoryByPeerKey.get(key);
+  if (!list) {
+    list = loadTransferHistory(key);
+    transferHistoryByPeerKey.set(key, list);
+  }
+  return list;
+}
+
+function storedRecordToSnapshot(rec: StoredTransferRecord, peerId: string): TransferProgressSnapshot {
+  const count = Math.max(1, rec.fileCount || 1);
+  return {
+    transferId: rec.transferId,
+    direction: rec.direction,
+    peerId,
+    transportMode: rec.transportMode,
+    isFolder: rec.isFolder,
+    title: rec.title,
+    files: Array.from({ length: count }, (_, index) => ({
+      index,
+      name: rec.firstFileName,
+      relativePath: rec.firstFileName,
+      size: index === 0 ? rec.totalBytes : 0,
+      mime: rec.firstFileMime,
+      fingerprint: '',
+    })),
+    currentFileIndex: count,
+    bytesTransferred: rec.totalBytes,
+    totalBytes: rec.totalBytes,
+    speedBps: 0,
+    etaSeconds: 0,
+    status: 'completed',
+    verifiedCount: count,
+    sinkSummary: rec.sinkSummary,
+    previewUrl: rec.thumbDataUrl,
+    completedAt: rec.completedAt,
+    isHistory: true,
+  };
 }
 
 // Core engines
@@ -282,11 +330,20 @@ const sessionView = new SessionView(sessionPanel, {
   },
   getPeerTargetElement: (peerId) => lobbyView.getPeerCardElement(peerId),
   onClearChat: (peerId) => {
-    const key = getPeerKeyForId(peerId);
+    const peer = peers.find((p) => p.id === peerId);
+    const key = peer ? getPeerStorageKey(peer) : getPeerKeyForId(peerId);
     chatByPeerKey.set(key, []);
+    transferHistoryByPeerKey.set(key, []);
     clearChatHistory(key);
+    clearTransferHistory(key);
+    for (const t of [...sender.getJobsForPeer(peerId), ...receiver.getJobsForPeer(peerId)]) {
+      if (t.status === 'completed' || t.status === 'cancelled' || t.status === 'rejected' || t.status === 'error') {
+        dismissedTransferIds.add(t.transferId);
+      }
+    }
+    receiver.cleanupCompletedCaches();
     refreshSessionView();
-    void toast.show('已清空与该设备的本地聊天记录', 'info', 2200);
+    void toast.show('已清空与该设备的本地聊天与传输记录', 'info', 2200);
   },
   onPreviewImage: (url, title) => {
     imagePreviewTitle.textContent = title;
@@ -475,10 +532,15 @@ function refreshSessionView(): void {
   }
   appShell.dataset.sessionOpen = 'true';
   const rtcSnap = rtcSnapshots.get(peer.id) ?? rtc.getState(peer.id);
-  const combinedTransfers = [
+  const liveTransfers = [
     ...sender.getJobsForPeer(peer.id),
     ...receiver.getJobsForPeer(peer.id),
-  ];
+  ].filter((t) => !dismissedTransferIds.has(t.transferId));
+  const liveIds = new Set(liveTransfers.map((t) => t.transferId));
+  const historyTransfers = getTransferHistoryForPeer(peer)
+    .filter((rec) => !liveIds.has(rec.transferId) && !dismissedTransferIds.has(rec.transferId))
+    .map((rec) => storedRecordToSnapshot(rec, peer.id));
+  const combinedTransfers = [...historyTransfers, ...liveTransfers];
   const msgs = getChatMessagesForPeer(peer);
   sessionView.setSessionData(peer, rtcSnap, combinedTransfers, msgs);
 }
@@ -603,6 +665,42 @@ function handleTransferProgressUpdate(snap: TransferProgressSnapshot): void {
     lobbyView.setArcadeStats(snapStats);
 
     sound.playComplete(reward.grade);
+
+    const peer = peers.find((p) => p.id === snap.peerId);
+    const peerKey = peer ? getPeerStorageKey(peer) : getPeerKeyForId(snap.peerId);
+    const firstFile = snap.files[0];
+    const rec: StoredTransferRecord = {
+      transferId: snap.transferId,
+      direction: snap.direction,
+      title: snap.title,
+      totalBytes: snap.totalBytes,
+      isFolder: snap.isFolder,
+      fileCount: snap.files.length,
+      firstFileName: firstFile?.name ?? snap.title,
+      firstFileMime: firstFile?.mime ?? '',
+      transportMode: snap.transportMode ?? 'webrtc',
+      completedAt: snap.completedAt ?? Date.now(),
+      sinkSummary: snap.sinkSummary,
+    };
+    const existingList = peer ? getTransferHistoryForPeer(peer) : (transferHistoryByPeerKey.get(peerKey) ?? []);
+    const nextList = existingList.filter((x) => x.transferId !== rec.transferId);
+    nextList.push(rec);
+    transferHistoryByPeerKey.set(peerKey, nextList);
+    upsertTransferHistory(peerKey, rec);
+
+    if (snap.previewUrl) {
+      const previewUrl = snap.previewUrl;
+      void fetch(previewUrl)
+        .then((res) => res.blob())
+        .then((blob) => createCompactImageThumbnail(blob))
+        .then((thumbDataUrl) => {
+          if (!thumbDataUrl || dismissedTransferIds.has(rec.transferId)) return;
+          rec.thumbDataUrl = thumbDataUrl;
+          upsertTransferHistory(peerKey, rec);
+        })
+        .catch(() => undefined);
+    }
+
     if (selectedPeerId !== snap.peerId) {
       lobbyView.emitArrival(snap.peerId, rewardLabel);
     }
@@ -1020,6 +1118,7 @@ async function bootstrap(): Promise<void> {
 }
 
 window.addEventListener('pagehide', () => {
+  receiver.cleanupCompletedCaches();
   signaling.disconnect();
 });
 window.addEventListener('pageshow', (event) => {

@@ -98,6 +98,8 @@ interface IncomingTransferJob {
   downloadFile?: File;
   downloadFilename?: string;
   previewUrl?: string;
+  completedAt?: number;
+  autoCleanupTimer?: number | null;
 }
 
 const BLOCK_SIZE = TRANSFER_BLOCK_SIZE; // 2 MiB
@@ -202,6 +204,21 @@ export class TransferReceiver {
       }
     }
     return false;
+  }
+
+  cleanupCompletedCaches(): void {
+    for (const job of this.jobs.values()) {
+      if (job.status === 'completed' && (job.sinkKind === 'opfs-file' || job.sinkKind === 'opfs-zip')) {
+        if (job.autoCleanupTimer) {
+          clearTimeout(job.autoCleanupTimer);
+          job.autoCleanupTimer = null;
+        }
+        if (job.downloadFile) {
+          job.downloadFile = undefined;
+          void this.cleanupJobFiles(job);
+        }
+      }
+    }
   }
 
   getJob(transferId: string): TransferProgressSnapshot | undefined {
@@ -437,6 +454,7 @@ export class TransferReceiver {
           job.completedPriorBytes = fileMeta.size;
           job.sinkSummary = '已通过浏览器原生流式下载保存';
           job.status = 'completed';
+          job.completedAt = Date.now();
           job.speedBps = 0;
           job.etaSeconds = 0;
           job.transport.sendControl({
@@ -1327,9 +1345,25 @@ export class TransferReceiver {
     }
 
     job.status = 'completed';
+    job.completedAt = Date.now();
     job.speedBps = 0;
     job.etaSeconds = 0;
     this.stopTelemetry(job);
+
+    if (job.sinkKind === 'opfs-file' || job.sinkKind === 'opfs-zip') {
+      if (job.autoCleanupTimer) {
+        clearTimeout(job.autoCleanupTimer);
+      }
+      job.autoCleanupTimer = window.setTimeout(() => {
+        job.autoCleanupTimer = null;
+        if (job.downloadFile) {
+          job.downloadFile = undefined;
+          void this.cleanupJobFiles(job);
+          this.emit(this.snapshot(job));
+        }
+      }, 120_000);
+    }
+
     this.emit(this.snapshot(job));
   }
 
@@ -1392,6 +1426,7 @@ export class TransferReceiver {
       downloadFile: job.downloadFile,
       downloadFilename: job.downloadFilename,
       previewUrl: job.previewUrl,
+      completedAt: job.completedAt,
       cleanupHandle:
         job.sinkKind === 'opfs-file' || job.sinkKind === 'opfs-zip'
           ? () => this.cleanupJobFiles(job)
