@@ -46,10 +46,10 @@ Optional environment variables:
 
 ```bash
 # Install a specific release tag
-SENDANY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | SENDANY_VERSION=v0.1.0 bash
 
 # Install to a custom directory
-SENDANY_INSTALL_DIR=/usr/local/bin curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | SENDANY_INSTALL_DIR=/usr/local/bin bash
 ```
 
 Prefer inspecting the script before running it?

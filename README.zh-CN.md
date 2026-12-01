@@ -46,10 +46,10 @@ curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh 
 
 ```bash
 # 指定安装特定版本
-SENDANY_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | SENDANY_VERSION=v0.1.0 bash
 
 # 指定安装目录
-SENDANY_INSTALL_DIR=/usr/local/bin curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/deluxebear/sendany/main/install.sh | SENDANY_INSTALL_DIR=/usr/local/bin bash
 ```
 
 如果希望先审查脚本内容再运行：
